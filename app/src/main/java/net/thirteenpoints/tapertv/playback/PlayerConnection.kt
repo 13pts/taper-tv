@@ -16,6 +16,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import net.thirteenpoints.tapertv.data.History
 import net.thirteenpoints.tapertv.data.RecordingDetail
+import net.thirteenpoints.tapertv.tv.Art
 
 /** The UI's handle on the playback service, exposed as Compose state. */
 class PlayerConnection(private val context: Context) {
@@ -108,6 +109,9 @@ class PlayerConnection(private val context: Context) {
     fun play(detail: RecordingDetail, startIndex: Int) {
         val rec = detail.recording
         val album = listOf(rec.date, rec.venue).filter { it.isNotBlank() }.joinToString(" ")
+        // What the TV's home screen shows on its Now Playing card: the show's tape label, band and date.
+        val art = Art.uri(context, rec)
+        val bandAndDate = listOf(rec.artist, Art.prettyDate(rec.date)).filter { it.isNotBlank() }.joinToString(" · ")
         val items = detail.tracks.map { t ->
             val extras = android.os.Bundle().apply { putString("recordingId", rec.id) }
             MediaItem.Builder()
@@ -118,6 +122,10 @@ class PlayerConnection(private val context: Context) {
                         .setTitle(t.title)
                         .setArtist(rec.artist)
                         .setAlbumTitle(album)
+                        .setDisplayTitle(t.title)
+                        .setSubtitle(bandAndDate)
+                        .setDescription(rec.place)
+                        .setArtworkUri(art)
                         .setExtras(extras)
                         .build()
                 )

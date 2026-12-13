@@ -30,5 +30,8 @@ Shortcuts taken to get v1 on the TV. None of these block using it.
 - [ ] **Home's Artist tab shows bands 4 across; the full Artists screen still shows 3.** Two layouts for the same grid.
 - [ ] **Date tab is by year only**, top 300 tapes of that year by plays. No month or exact-date picker yet.
 - [ ] **No resume**: closing the app forgets the queue position.
+- [ ] **Home-screen card and Recently Played row were built away from the TV.** Projectivy's side (how it lists app channels, what it draws on the Now Playing card) was read from its changelog, not tested.
+- [ ] **The Recently Played row is rebuilt from scratch** whenever the list changes: old cards out, new cards in. Fine for 15 cards; updating in place would be gentler on the launcher.
+- [ ] **Tape-label pictures use Caprasimo**, a free Cooper-style font that's close to the logo's lettering but isn't it.
 
 — Vega

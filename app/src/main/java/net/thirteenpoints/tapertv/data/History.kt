@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.compose.runtime.mutableStateListOf
 import org.json.JSONArray
 import org.json.JSONObject
+import net.thirteenpoints.tapertv.tv.RecentsChannel
 
 /** One show you pressed play on, and when. */
 data class Played(val recording: Recording, val at: Long)
@@ -15,9 +16,11 @@ object History {
     val played = mutableStateListOf<Played>()
 
     private var prefs: SharedPreferences? = null
+    private var appContext: Context? = null
 
     fun init(context: Context) {
         if (prefs != null) return
+        appContext = context.applicationContext
         val p = context.applicationContext.getSharedPreferences("history", Context.MODE_PRIVATE)
         prefs = p
         runCatching {
@@ -47,6 +50,14 @@ object History {
         save()
     }
 
+    fun find(id: String): Recording? = played.firstOrNull { it.recording.id == id }?.recording
+
+    /** Sends the list to the Recently Played row on the TV's home screen. */
+    fun publish() {
+        val context = appContext ?: return
+        RecentsChannel.sync(context, played.map { it.recording })
+    }
+
     fun remove(id: String) {
         if (played.removeAll { it.recording.id == id }) save()
     }
@@ -67,5 +78,6 @@ object History {
             )
         }
         prefs?.edit()?.putString("played", a.toString())?.apply()
+        publish()
     }
 }

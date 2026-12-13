@@ -15,6 +15,9 @@ every band, every show, every taper. It also covers the [Tapers Section](https:/
 - **On This Day** and **Favorites** (bands, tapers, shows), stored on the TV.
 - **Recently Played**: the last 100 shows you pressed play on, newest first, stored on the TV.
 - **Background playback**: the show keeps playing when the screen idles.
+- **On the TV's home screen**: while a show plays, the launcher's Now Playing card shows the show's
+  tape label and opens the player. A **Recently Played** row puts your last 15 shows there too, each
+  card opening that show (in Projectivy, switch it on under Edit channels).
 - **Self-updating**: Home shows an "Update ready" button whenever a newer build is published.
 
 No account, no backend. The app talks straight to archive.org's public search and metadata APIs.
@@ -42,7 +45,7 @@ Build numbers rise across both channels, so once a change is merged to `main` th
 ./gradlew assembleDebug
 ```
 
-Kotlin, Jetpack Compose, Media3. Networking is `HttpURLConnection` + `org.json` on purpose: no extra dependencies.
+Kotlin, Jetpack Compose, Media3, and `androidx.tvprovider` for the home-screen row. Networking is `HttpURLConnection` + `org.json` on purpose: no extra dependencies.
 
 ## Where things live
 
@@ -52,6 +55,8 @@ Kotlin, Jetpack Compose, Media3. Networking is `HttpURLConnection` + `org.json` 
 | `app/src/main/java/.../data/Favorites.kt` | on-device favorites |
 | `app/src/main/java/.../data/History.kt` | on-device play history |
 | `app/src/main/java/.../playback/` | Media3 service and the UI's handle on it |
+| `app/src/main/java/.../tv/` | home-screen extras: the Recently Played row and each show's tape-label picture |
+| `app/src/main/assets/fonts/` | Caprasimo (SIL Open Font License), the lettering on the tape labels |
 | `app/src/main/java/.../ui/` | screens, navigation, shared components |
 | `brand/` | TaperTV cassette logo: the original (black body) and the yellow-body version the app uses on dark |
 | `docs/tighten-up.md` | shortcuts taken to ship v1, to do properly later |

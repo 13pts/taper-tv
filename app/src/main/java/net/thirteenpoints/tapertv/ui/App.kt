@@ -58,6 +58,21 @@ object HomeSignal {
     }
 }
 
+/**
+ * Lets the TV's home screen open a screen in the app: the launcher's Now Playing card asks for
+ * Now Playing, a Recently Played card asks for that show's page.
+ */
+object OpenSignal {
+    var pending by mutableStateOf<Screen?>(null)
+        private set
+
+    fun open(screen: Screen) {
+        pending = screen
+    }
+
+    fun take(): Screen? = pending.also { pending = null }
+}
+
 @Composable
 fun App(player: PlayerConnection) {
     val stack = remember { mutableStateListOf<Screen>(Screen.Home) }
@@ -81,6 +96,14 @@ fun App(player: PlayerConnection) {
     val homeRequests = HomeSignal.count
     LaunchedEffect(homeRequests) {
         if (homeRequests > 0) goHome()
+    }
+
+    // A home-screen card asked for a screen. Put it straight on top of Home, so Back lands on Home.
+    val opened = OpenSignal.pending
+    LaunchedEffect(opened) {
+        val screen = OpenSignal.take() ?: return@LaunchedEffect
+        goHome()
+        if (screen != Screen.Home) stack.add(screen)
     }
 
     LaunchedEffect(Unit) {

@@ -15,7 +15,7 @@ Shortcuts taken to get v1 on the TV. None of these block using it.
 - [ ] **Beta is one shared lane.** Only one thing can be staged at a time; staging something new replaces the last preview.
 - [ ] **Turning Beta off does not roll you back.** A TV on a beta build stays on it until a newer regular build ships.
 - [ ] **The rail is a plain full-height strip** on the right: Search, plus Home off the Home screen (Back dropped 2026-11-28; the remote has its own). It works from any row; a proper TV nav drawer (Home, Search, Now Playing) would be nicer.
-- [ ] **New Home works but looks rough** (Spencer on beta build 37, 2026-11-25: "still kind of ugly"). Needs a visual polish pass: spacing, type sizes, the favorites strip and tab styling.
+- [x] **New Home works but looks rough** (Spencer on beta build 37, 2026-11-25: "still kind of ugly"). Redesigned in #18: the tape-shelf look across every screen.
 - [ ] **Screensaver footage is filtered by title keywords**, not hand-picked. Odd clips will slip through; a curated list would be better.
 - [ ] **Screensaver starts after a fixed two minutes** of no remote input while music plays. No setting for the delay yet.
 - [ ] **Vintage films are cropped to fill the screen**, so 4:3 footage loses its top and bottom.
@@ -28,7 +28,7 @@ Shortcuts taken to get v1 on the TV. None of these block using it.
 - [ ] **Signing key is checked into the repo** (sideload-only debug key). Replace before any store release.
 - [ ] **Recently Played is per TV and capped at 100 shows.** It logs a show the moment you press play, not after you've listened a while, and it doesn't sync between devices.
 - [ ] **Home redesign was built from a hand sketch and a chat mock**, with no real screenshot before it shipped to beta. Spacing and focus order need a pass on a TV.
-- [ ] **Home's Artist tab shows bands 4 across; the full Artists screen still shows 3.** Two layouts for the same grid.
+- [x] **Home's Artist tab shows bands 4 across; the full Artists screen still shows 3.** Fixed in #18: both are 4 across.
 - [ ] **Date tab is by year only**, top 300 tapes of that year by plays. No month or exact-date picker yet.
 - [ ] **No resume**: closing the app forgets the queue position.
 - [ ] **Home-screen card and Recently Played row were built away from the TV.** Projectivy's side (how it lists app channels, what it draws on the Now Playing card) was read from its changelog, not tested.
@@ -39,5 +39,10 @@ Shortcuts taken to get v1 on the TV. None of these block using it.
 - [ ] **A refresh can shift a list under you** (#17). When an old copy is swapped for a fresh one, new shows slide in, so the row under focus can change.
 - [ ] **Back only finds your row if it's still there** (#17). Focus is remembered by what a row shows (band, date, recording). If a refresh drops that row, nothing has focus until you press a direction.
 - [ ] **No baseline profile for TaperTV's own code.** The libraries' profiles are in the APK; one for the app's screens needs a run on a device (Macrobenchmark) and would speed up the first launches after an update.
+- [ ] **The tape-shelf look was built away from the TV** (#18). It was designed as HTML mocks and checked by compiling; the real screens weren't seen before beta. Type sizes, spacing and where focus rings land need a look on the TV.
+- [ ] **Launcher pictures changed shape** (#18). Recently Played cards are now 3:2 so the whole cassette shows; the Now Playing card is square with the cassette across the middle. Not checked in Projectivy, which may crop either one.
+- [ ] **Spine colors are a guess from words** (#18). Soundboard, matrix or audience comes from "sbd", "matrix" and the like in the recording's id and source notes, so a mislabeled upload gets the wrong stripe.
+- [ ] **Icons are drawn in code** (#18). Barlow has no ★ ▶ ⏸ ⏭, so a dozen simple icons live in `Glyphs.kt`. An icon font would be more even.
+- [ ] **Turning reels redraw the whole cassette every frame** (#18), label lettering included, on the Reels look and the mini deck. If it ever stutters, keep the still parts as a picture and draw only the reels.
 
 — Vega

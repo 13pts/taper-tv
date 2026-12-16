@@ -102,6 +102,7 @@ fun Screensaver(player: PlayerConnection) {
             Visualizer(
                 look, fraction,
                 Modifier.fillMaxSize().padding(horizontal = 90.dp, vertical = 70.dp).offset(dx.dp, dy.dp),
+                tape = player.tape, playing = player.isPlaying,
             )
         }
         val corner = when (drift % 4) {
@@ -112,11 +113,18 @@ fun Screensaver(player: PlayerConnection) {
         }
         Column(
             Modifier.align(corner).padding(48.dp)
-                .background(Color(0x99000000), RoundedCornerShape(10.dp))
-                .padding(horizontal = 14.dp, vertical = 8.dp)
+                .background(Palette.Pressed.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+                .padding(horizontal = 16.dp, vertical = 10.dp)
         ) {
-            Label(player.trackTitle.ifBlank { "TaperTV" }, size = 18, bold = true)
-            if (player.showLine.isNotBlank()) Label(player.showLine, size = 13, color = Palette.Dim)
+            Label(player.trackTitle.ifBlank { "TaperTV" }, size = 19, bold = true)
+            val tape = player.tape
+            if (tape != null && tape.artist.isNotBlank()) {
+                Label(tape.artist, size = 16, display = true, color = Palette.Gold)
+                val line = listOf(Dates.medium(tape.date), tape.place).filter { it.isNotBlank() }.joinToString(", ")
+                if (line.isNotBlank()) Label(line, size = 14, color = Palette.Dim)
+            } else if (player.showLine.isNotBlank()) {
+                Label(player.showLine, size = 14, color = Palette.Dim)
+            }
         }
     }
 }

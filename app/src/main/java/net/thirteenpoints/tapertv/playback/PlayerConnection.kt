@@ -16,6 +16,7 @@ import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
 import net.thirteenpoints.tapertv.data.History
 import net.thirteenpoints.tapertv.data.RecordingDetail
+import net.thirteenpoints.tapertv.data.TapeInfo
 import net.thirteenpoints.tapertv.tv.Art
 
 /** The UI's handle on the playback service, exposed as Compose state. */
@@ -37,6 +38,9 @@ class PlayerConnection(private val context: Context) {
     var trackIndex by mutableIntStateOf(-1)
         private set
     var recordingId by mutableStateOf<String?>(null)
+        private set
+    /** What's written on the playing show's cassette, for the mini deck and Now Playing. */
+    var tape by mutableStateOf<TapeInfo?>(null)
         private set
     var positionMs by mutableLongStateOf(0L)
         private set
@@ -89,8 +93,14 @@ class PlayerConnection(private val context: Context) {
         trackTitle = md.title?.toString().orEmpty()
         showLine = listOfNotNull(md.artist?.toString(), md.albumTitle?.toString())
             .filter { it.isNotBlank() }.joinToString(" · ")
-        recordingId = c.currentMediaItem?.mediaMetadata?.extras?.getString("recordingId") ?: recordingId
+        val extras = c.currentMediaItem?.mediaMetadata?.extras
+        recordingId = extras?.getString("recordingId") ?: recordingId
         if (!hasMedia) recordingId = null
+        tape = if (!hasMedia) null else TapeInfo(
+            extras?.getString("band") ?: md.artist?.toString().orEmpty(),
+            extras?.getString("date").orEmpty(),
+            extras?.getString("place").orEmpty(),
+        )
         if (queue.size != c.mediaItemCount || queueFor != recordingId) {
             queue = (0 until c.mediaItemCount).map { c.getMediaItemAt(it).mediaMetadata.title?.toString().orEmpty() }
             queueFor = recordingId
@@ -113,7 +123,12 @@ class PlayerConnection(private val context: Context) {
         val art = Art.uri(context, rec)
         val bandAndDate = listOf(rec.artist, Art.prettyDate(rec.date)).filter { it.isNotBlank() }.joinToString(" · ")
         val items = detail.tracks.map { t ->
-            val extras = android.os.Bundle().apply { putString("recordingId", rec.id) }
+            val extras = android.os.Bundle().apply {
+                putString("recordingId", rec.id)
+                putString("band", rec.tape.artist)
+                putString("date", rec.date)
+                putString("place", rec.place)
+            }
             MediaItem.Builder()
                 .setMediaId(t.url)
                 .setUri(t.url)

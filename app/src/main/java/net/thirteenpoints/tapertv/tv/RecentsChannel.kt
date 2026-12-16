@@ -60,8 +60,8 @@ object RecentsChannel {
             arrayOf(BaseColumns._ID), null, null, null,
         )?.use { cur -> while (cur.moveToNext()) existing += cur.getLong(0) }
 
-        // Same shows as last time, all still on the row: nothing to do.
-        val signature = channelId.toString() + "|" + shows.joinToString("|") { it.id }
+        // Same shows as last time, drawn the same way, all still on the row: nothing to do.
+        val signature = channelId.toString() + "|" + Art.STYLE + "|" + shows.joinToString("|") { it.id }
         if (prefs.getString("signature", null) == signature && existing.size == shows.size) return
 
         // Otherwise start the row over: drop the old cards, then add the shows newest first.
@@ -75,8 +75,9 @@ object RecentsChannel {
                 .setType(TvContractCompat.PreviewPrograms.TYPE_ALBUM)
                 .setTitle(title)
                 .setDescription(rec.place)
-                .setPosterArtUri(Art.uri(context, rec))
-                .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_1_1)
+                // 3:2 shows the whole cassette at its true shape.
+                .setPosterArtUri(Art.uri(context, rec, wide = true))
+                .setPosterArtAspectRatio(TvContractCompat.PreviewPrograms.ASPECT_RATIO_3_2)
                 .setIntentUri(Uri.parse(open))
                 .setInternalProviderId(rec.id)
                 .setWeight(shows.size - i)

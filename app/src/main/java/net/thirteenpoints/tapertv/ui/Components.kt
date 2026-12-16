@@ -24,10 +24,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
 import net.thirteenpoints.tapertv.data.Recording
 
 /** Colors pulled from the 13pts retro logo: ink, cream, and the bolt's gold-to-flame run. */
@@ -46,23 +43,6 @@ sealed interface Load<out T> {
     data object Loading : Load<Nothing>
     data class Err(val message: String) : Load<Nothing>
     data class Ok<T>(val value: T) : Load<T>
-}
-
-/** Runs a blocking archive.org call off the main thread and hands back loading / error / result. */
-@Composable
-fun <T> rememberLoad(vararg keys: Any?, block: () -> T): Load<T> {
-    var state by remember(*keys) { mutableStateOf<Load<T>>(Load.Loading) }
-    LaunchedEffect(*keys) {
-        state = Load.Loading
-        state = try {
-            Load.Ok(withContext(Dispatchers.IO) { block() })
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            Load.Err(e.message ?: "Couldn't reach archive.org")
-        }
-    }
-    return state
 }
 
 @Composable
@@ -116,24 +96,50 @@ fun ScreenTitle(title: String, subtitle: String = "") {
     }
 }
 
-/** The one focusable surface in the app: turns gold when the remote lands on it. */
+// How long the remote has to rest on a card before what it opens starts loading.
+private const val WARM_AFTER_MS = 350L
+
+/**
+ * The one focusable surface in the app: turns gold when the remote lands on it.
+ * [requestFocus] takes focus when the screen opens (once per visit, see [FocusClaim]).
+ * [onFocus] runs whenever the card gains focus. [warm] runs once the remote has rested on the
+ * card for a moment, to start loading whatever the card opens.
+ */
 @Composable
 fun FocusCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     selected: Boolean = false,
     requestFocus: Boolean = false,
+    onFocus: (() -> Unit)? = null,
+    warm: (() -> Unit)? = null,
     content: @Composable (focused: Boolean) -> Unit,
 ) {
     var focused by remember { mutableStateOf(false) }
     val requester = remember { FocusRequester() }
     if (requestFocus) {
-        LaunchedEffect(Unit) { runCatching { requester.requestFocus() } }
+        val claim = LocalFocusClaim.current
+        LaunchedEffect(Unit) {
+            if (claim.take()) runCatching { requester.requestFocus() }
+        }
     }
+    if (warm != null) {
+        val latestWarm by rememberUpdatedState(warm)
+        LaunchedEffect(focused) {
+            if (focused) {
+                delay(WARM_AFTER_MS)
+                latestWarm()
+            }
+        }
+    }
+    val latestOnFocus by rememberUpdatedState(onFocus)
     Box(
         modifier
             .focusRequester(requester)
-            .onFocusChanged { focused = it.isFocused }
+            .onFocusChanged {
+                focused = it.isFocused
+                if (it.isFocused) latestOnFocus?.invoke()
+            }
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
@@ -157,8 +163,10 @@ fun RowItem(
     trailing: String = "",
     selected: Boolean = false,
     requestFocus: Boolean = false,
+    onFocus: (() -> Unit)? = null,
+    warm: (() -> Unit)? = null,
 ) {
-    FocusCard(onClick, Modifier.fillMaxWidth(), selected, requestFocus) { focused ->
+    FocusCard(onClick, Modifier.fillMaxWidth(), selected, requestFocus, onFocus, warm) { focused ->
         val main = if (focused) Palette.Ink else Palette.Text
         val dim = if (focused) Palette.Ink else Palette.Dim
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -175,8 +183,15 @@ fun RowItem(
 }
 
 @Composable
-fun Chip(label: String, onClick: () -> Unit, selected: Boolean = false, requestFocus: Boolean = false) {
-    FocusCard(onClick, selected = selected, requestFocus = requestFocus) { focused ->
+fun Chip(
+    label: String,
+    onClick: () -> Unit,
+    selected: Boolean = false,
+    requestFocus: Boolean = false,
+    onFocus: (() -> Unit)? = null,
+    warm: (() -> Unit)? = null,
+) {
+    FocusCard(onClick, selected = selected, requestFocus = requestFocus, onFocus = onFocus, warm = warm) { focused ->
         Label(label, size = 14, color = if (focused) Palette.Ink else Palette.Text, bold = selected)
     }
 }
@@ -205,7 +220,7 @@ fun SearchField(value: String, onChange: (String) -> Unit, hint: String) {
 }
 
 @Composable
-fun RecordingRow(rec: Recording, onClick: () -> Unit, requestFocus: Boolean = false) {
+fun RecordingRow(rec: Recording, onClick: () -> Unit, requestFocus: Boolean = false, onFocus: (() -> Unit)? = null) {
     RowItem(
         title = listOf(rec.artist, rec.date).filter { it.isNotBlank() }.joinToString(" · ")
             .ifBlank { rec.title },
@@ -213,6 +228,8 @@ fun RecordingRow(rec: Recording, onClick: () -> Unit, requestFocus: Boolean = fa
         trailing = stats(rec),
         onClick = onClick,
         requestFocus = requestFocus,
+        onFocus = onFocus,
+        warm = { Loads.warm(Specs.detail(rec.id)) },
     )
 }
 
@@ -229,7 +246,7 @@ fun groupByShow(recs: List<Recording>): List<ShowGroup> =
         .values.map { ShowGroup(bestOf(it), it) }
 
 @Composable
-fun ShowGroupRow(group: ShowGroup, nav: Nav, requestFocus: Boolean = false) {
+fun ShowGroupRow(group: ShowGroup, nav: Nav, requestFocus: Boolean = false, onFocus: (() -> Unit)? = null) {
     val rec = group.best
     val n = group.versions.size
     val tapers = group.versions.map { it.taper }.filter { it.isNotBlank() }.distinct()
@@ -245,6 +262,8 @@ fun ShowGroupRow(group: ShowGroup, nav: Nav, requestFocus: Boolean = false) {
         trailing = listOf(if (n > 1) "$n versions" else "", stats(rec)).filter { it.isNotBlank() }.joinToString(" · "),
         onClick = { nav.go(Screen.RecordingPage(rec, group.versions)) },
         requestFocus = requestFocus,
+        onFocus = onFocus,
+        warm = { Loads.warm(Specs.detail(rec.id)) },
     )
 }
 

@@ -7,19 +7,27 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas as GraphicsCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import net.thirteenpoints.tapertv.playback.Spectrum
 import kotlin.math.PI
+import kotlin.math.ceil
 import kotlin.math.cos
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
+import kotlin.math.roundToInt
 import kotlin.math.sin
 
 /** The visualizer looks you can cycle through on Now Playing. The choice is remembered. */
@@ -52,6 +60,7 @@ fun Visualizer(look: Look, progress: Float, modifier: Modifier = Modifier) {
     val wave = remember { FloatArray(Spectrum.WAVE) }
     val needles = remember { FloatArray(2) }
     val spin = remember { FloatArray(1) }
+    val columns = remember { BarColumns() }
     var frame by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) {
         var last = 0L
@@ -85,8 +94,8 @@ fun Visualizer(look: Look, progress: Float, modifier: Modifier = Modifier) {
         @Suppress("UNUSED_VARIABLE")
         val tick = frame // reading it here is what redraws the canvas each frame
         when (look) {
-            Look.Bars -> bars(levels, peaks, mirrored = false)
-            Look.Mirror -> bars(levels, peaks, mirrored = true)
+            Look.Bars -> bars(levels, peaks, mirrored = false, columns)
+            Look.Mirror -> bars(levels, peaks, mirrored = true, columns)
             Look.Scope -> scope(wave)
             Look.Reels -> reels(spin[0], max(needles[0], needles[1]), progress.coerceIn(0f, 1f))
             Look.Meters -> meters(needles)
@@ -94,8 +103,46 @@ fun Visualizer(look: Look, progress: Float, modifier: Modifier = Modifier) {
     }
 }
 
+/**
+ * The bar looks' segments, drawn once per size into two pictures one bar wide: every segment lit
+ * (gold at the bottom to flame at the top) and every segment dark. A frame then copies one dark
+ * column and one lit slice per bar, a few dozen copies instead of thousands of little rectangles.
+ */
+private class BarColumns {
+    private var key = ""
+    var lit: ImageBitmap? = null
+        private set
+    var dark: ImageBitmap? = null
+        private set
+
+    fun prepare(width: Int, height: Int, rows: Int, base: Float, step: Float, segHeight: Float, segGap: Float, mirrored: Boolean) {
+        val k = "$width/$height/$rows/$base/$step/$segHeight/$segGap/$mirrored"
+        if (k == key) return
+        val litImage = ImageBitmap(width, height)
+        val darkImage = ImageBitmap(width, height)
+        val litCanvas = GraphicsCanvas(litImage)
+        val darkCanvas = GraphicsCanvas(darkImage)
+        // Hard edges, so a lit slice lands exactly on top of the dark segment under it.
+        val paint = Paint().apply { isAntiAlias = false }
+        val right = width.toFloat()
+        for (r in 0 until rows) {
+            val top = base - (r + 1) * step + segGap
+            val lowTop = base + r * step + segGap
+            paint.color = lerp(Palette.Gold, Palette.Flame, r.toFloat() / rows)
+            litCanvas.drawRect(0f, top, right, top + segHeight, paint)
+            if (mirrored) litCanvas.drawRect(0f, lowTop, right, lowTop + segHeight, paint)
+            paint.color = Palette.Panel
+            darkCanvas.drawRect(0f, top, right, top + segHeight, paint)
+            if (mirrored) darkCanvas.drawRect(0f, lowTop, right, lowTop + segHeight, paint)
+        }
+        lit = litImage
+        dark = darkImage
+        key = k
+    }
+}
+
 /** Segmented spectrum bars with falling peak caps; mirrored grows both ways from the middle. */
-private fun DrawScope.bars(levels: FloatArray, peaks: FloatArray, mirrored: Boolean) {
+private fun DrawScope.bars(levels: FloatArray, peaks: FloatArray, mirrored: Boolean, columns: BarColumns) {
     val count = levels.size
     val gap = 4.dp.toPx()
     val barWidth = (size.width - gap * (count - 1)) / count
@@ -105,19 +152,31 @@ private fun DrawScope.bars(levels: FloatArray, peaks: FloatArray, mirrored: Bool
     val span = if (mirrored) size.height / 2f else size.height
     val rows = (span / step).toInt().coerceAtLeast(1)
     val base = if (mirrored) size.height / 2f else size.height
+    val colWidth = ceil(barWidth).toInt()
+    val colHeight = ceil(size.height).toInt()
+    if (colWidth < 1 || colHeight < 1) return
+    columns.prepare(colWidth, colHeight, rows, base, step, segHeight, segGap, mirrored)
+    val lit = columns.lit ?: return
+    val dark = columns.dark ?: return
+    val whole = IntSize(colWidth, colHeight)
     for (i in 0 until count) {
-        val x = i * (barWidth + gap)
-        val lit = (levels[i] * rows).toInt()
-        for (r in 0 until rows) {
-            val color = if (r < lit) lerp(Palette.Gold, Palette.Flame, r.toFloat() / rows) else Palette.Panel
-            drawRect(color, Offset(x, base - (r + 1) * step + segGap), Size(barWidth, segHeight))
-            if (mirrored) drawRect(color, Offset(x, base + r * step + segGap), Size(barWidth, segHeight))
+        val x = (i * (barWidth + gap)).roundToInt()
+        drawImage(dark, srcOffset = IntOffset.Zero, srcSize = whole, dstOffset = IntOffset(x, 0), dstSize = whole)
+        val on = (levels[i] * rows).toInt().coerceIn(0, rows)
+        if (on > 0) {
+            // The lit segments and the gaps between them, which are see-through in the lit picture.
+            val top = floor(base - on * step).toInt().coerceIn(0, colHeight)
+            val bottom = ceil(if (mirrored) base + on * step else base).toInt().coerceIn(top, colHeight)
+            if (bottom > top) {
+                val slice = IntSize(colWidth, bottom - top)
+                drawImage(lit, srcOffset = IntOffset(0, top), srcSize = slice, dstOffset = IntOffset(x, top), dstSize = slice)
+            }
         }
         if (peaks[i] > 0.02f) {
             val peakRow = (peaks[i] * rows).toInt().coerceIn(0, rows - 1)
-            val cap = Size(barWidth, segHeight * 0.6f)
-            drawRect(Palette.Text, Offset(x, base - (peakRow + 1) * step + segGap), cap)
-            if (mirrored) drawRect(Palette.Text, Offset(x, base + peakRow * step + segGap), cap)
+            val cap = Size(colWidth.toFloat(), segHeight * 0.6f)
+            drawRect(Palette.Text, Offset(x.toFloat(), base - (peakRow + 1) * step + segGap), cap)
+            if (mirrored) drawRect(Palette.Text, Offset(x.toFloat(), base + peakRow * step + segGap), cap)
         }
     }
 }

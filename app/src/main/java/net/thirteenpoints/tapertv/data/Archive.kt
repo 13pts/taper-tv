@@ -1,6 +1,12 @@
 package net.thirteenpoints.tapertv.data
 
+import android.content.Context
 import android.net.Uri
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -8,6 +14,9 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
 import java.util.Calendar
+import java.util.Locale
+import kotlin.coroutines.AbstractCoroutineContextElement
+import kotlin.coroutines.CoroutineContext
 
 data class Artist(val id: String, val name: String, val count: Int = 0)
 
@@ -57,7 +66,11 @@ enum class VideoSet(val collection: String) {
     Vintage("prelinger"),
 }
 
-/** Thin client for archive.org's public search + metadata endpoints. Blocking: call from Dispatchers.IO. */
+/**
+ * Thin client for archive.org's public search + metadata endpoints. Every answer is kept on the TV
+ * ([Cache]) for a while, so a screen you've seen before opens at once, and independent questions go
+ * out together rather than one after another.
+ */
 object Archive {
     private const val BASE = "https://archive.org"
     private const val UA = "TaperTV/0.1 (Android TV; https://github.com/13pts/taper-tv)"
@@ -73,6 +86,15 @@ object Archive {
     private const val TAPERS_SECTION = "collection:(taperssection OR opensource_audio) AND mediatype:audio"
     const val CREATOR_PREFIX = "creator:"
 
+    // How long an answer counts as fresh. Older copies still show at once; a fresh one follows.
+    private const val HOUR = 60L * 60 * 1000
+    private const val DAY = 24 * HOUR
+    private const val WEEK = 7 * DAY
+    private const val SEARCHES = 6 * HOUR
+
+    /** Points the cache at the app's cache folder. Call once at startup. */
+    fun init(context: Context) = Cache.init(context)
+
     /** The query that scopes to one artist, whichever home their tapes live in. */
     private fun artistScope(artistId: String): String =
         if (artistId.startsWith(CREATOR_PREFIX)) {
@@ -81,34 +103,105 @@ object Archive {
             "collection:$artistId AND mediatype:etree"
         }
 
-    private val cache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean = size > 60
+    // ---- Cache passes ----------------------------------------------------------------------
+
+    /** How one load may use the cache: see [quickPass] and [freshPass]. */
+    private class CachePass(val takeStale: Boolean) : AbstractCoroutineContextElement(CachePass) {
+        companion object Key : CoroutineContext.Key<CachePass>
+
+        @Volatile
+        var usedStale = false
     }
 
-    private fun get(url: String): String {
-        synchronized(cache) { cache[url] }?.let { return it }
+    /**
+     * Runs [block] taking any cached copy, however old, so a screen can draw straight away. The flag
+     * says whether any of it was past its fresh-for time, in which case a [freshPass] should follow.
+     */
+    suspend fun <T> quickPass(block: suspend () -> T): Pair<T, Boolean> {
+        val pass = CachePass(takeStale = true)
+        val value = withContext(pass) { block() }
+        return value to pass.usedStale
+    }
+
+    /** Runs [block] going back to archive.org for anything past its fresh-for time. */
+    suspend fun <T> freshPass(block: suspend () -> T): T = withContext(CachePass(takeStale = false)) { block() }
+
+    /**
+     * One archive.org answer: the cached copy if it's younger than [maxAge], otherwise a new one. In a
+     * quick pass any cached copy will do. If archive.org can't be reached, an old copy beats an error.
+     */
+    private suspend fun get(url: String, maxAge: Long): String {
+        val pass = currentCoroutineContext()[CachePass]
+        val cached = Cache.memory(url) ?: withContext(Dispatchers.IO) { Cache.disk(url) }
+        if (cached != null) {
+            if (System.currentTimeMillis() - cached.at < maxAge) return cached.body
+            if (pass != null && pass.takeStale) {
+                pass.usedStale = true
+                return cached.body
+            }
+        }
+        return try {
+            withContext(Dispatchers.IO) {
+                val body = fetch(url)
+                if (keepable(body)) Cache.put(url, body, System.currentTimeMillis())
+                body
+            }
+        } catch (e: IOException) {
+            cached?.body ?: throw e
+        }
+    }
+
+    /** Only JSON that isn't an error report goes in the cache, so one bad answer can't stick around. */
+    private fun keepable(body: String): Boolean {
+        val start = body.trimStart()
+        return start.startsWith("{") && !start.contains("\"error\"")
+    }
+
+    private fun fetch(url: String): String {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15000
         conn.readTimeout = 45000
         conn.setRequestProperty("User-Agent", UA)
         conn.setRequestProperty("Accept", "application/json")
+        var done = false
         try {
             val code = conn.responseCode
             if (code !in 200..299) throw IOException("archive.org answered HTTP $code")
             val body = conn.inputStream.bufferedReader().use { it.readText() }
-            synchronized(cache) { cache[url] = body }
+            done = true
             return body
         } finally {
-            conn.disconnect()
+            // A call that read its answer to the end hands its connection back to the pool for the
+            // next one, which skips a TLS handshake with archive.org. Only a failed call hangs up.
+            if (!done) conn.disconnect()
+        }
+    }
+
+    /**
+     * Opens the connections a track needs, archive.org and the storage server it redirects to, and
+     * leaves them in the pool, so pressing Play skips both handshakes. Any failure is ignored.
+     */
+    suspend fun warmStream(url: String) {
+        withContext(Dispatchers.IO) {
+            try {
+                val conn = URL(url).openConnection() as HttpURLConnection
+                conn.requestMethod = "HEAD"
+                conn.connectTimeout = 10000
+                conn.readTimeout = 10000
+                conn.setRequestProperty("User-Agent", UA)
+                if (conn.responseCode in 200..299) conn.inputStream.close() else conn.disconnect()
+            } catch (e: Exception) {
+                // Only a head start; the player connects on its own either way.
+            }
         }
     }
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8")
 
-    private fun search(q: String, fields: String, sort: String, rows: Int): List<JSONObject> {
+    private suspend fun search(q: String, fields: String, sort: String, rows: Int, maxAge: Long): List<JSONObject> {
         val url = "$BASE/advancedsearch.php?q=${enc(q)}&fl=${enc(fields)}" +
             "&sort=${enc(sort)}&rows=$rows&page=1&output=json"
-        val docs = JSONObject(get(url)).optJSONObject("response")?.optJSONArray("docs") ?: JSONArray()
+        val docs = JSONObject(get(url, maxAge)).optJSONObject("response")?.optJSONArray("docs") ?: JSONArray()
         return (0 until docs.length()).mapNotNull { docs.optJSONObject(it) }
     }
 
@@ -156,29 +249,39 @@ object Archive {
 
     private fun phrase(text: String): String = "\"" + text.replace("\"", " ").replace("\\", " ").trim() + "\""
 
+    private fun thisYear(): Int = Calendar.getInstance().get(Calendar.YEAR)
+
     // ---- Artists -------------------------------------------------------------------------
 
-    fun topArtists(): List<Artist> =
-        search("mediatype:collection AND collection:etree", "identifier,title,item_count", "downloads desc", 300)
+    suspend fun topArtists(): List<Artist> =
+        search("mediatype:collection AND collection:etree", "identifier,title,item_count", "downloads desc", 300, DAY)
             .map(::toArtist).filter { it.id.isNotBlank() && it.id != "etree" }
 
-    fun searchArtists(text: String): List<Artist> {
+    suspend fun searchArtists(text: String): List<Artist> {
         val w = words(text)
         if (w.isBlank()) return emptyList()
-        val bands = search(
-            "mediatype:collection AND collection:etree AND title:($w)",
-            "identifier,title,item_count", "downloads desc", 60,
-        ).map(::toArtist).filter { it.id.isNotBlank() }
-        // Artists with no Live Music Archive collection of their own (John Scofield, say) only
-        // exist as a name on Tapers Section and Community Audio recordings, so tally those too.
-        val known = bands.map { it.name.lowercase() }.toSet()
-        val others = search("$TAPERS_SECTION AND creator:($w)", "creator", "downloads desc", 1000)
-            .map { it.str("creator") }
-            .filter { it.isNotBlank() && it.lowercase() !in known }
-            .groupingBy { it }.eachCount()
-            .map { Artist(CREATOR_PREFIX + it.key, it.key, it.value) }
-            .sortedByDescending { it.count }
-        return bands + others
+        return coroutineScope {
+            val bandsAsked = async {
+                search(
+                    "mediatype:collection AND collection:etree AND title:($w)",
+                    "identifier,title,item_count", "downloads desc", 60, SEARCHES,
+                ).map { toArtist(it) }.filter { it.id.isNotBlank() }
+            }
+            // Artists with no Live Music Archive collection of their own (John Scofield, say) only
+            // exist as a name on Tapers Section and Community Audio recordings, so tally those too.
+            val namesAsked = async {
+                search("$TAPERS_SECTION AND creator:($w)", "creator", "downloads desc", 1000, SEARCHES)
+                    .map { it.str("creator") }
+            }
+            val bands = bandsAsked.await()
+            val known = bands.map { it.name.lowercase() }.toSet()
+            val others = namesAsked.await()
+                .filter { it.isNotBlank() && it.lowercase() !in known }
+                .groupingBy { it }.eachCount()
+                .map { Artist(CREATOR_PREFIX + it.key, it.key, it.value) }
+                .sortedByDescending { it.count }
+            bands + others
+        }
     }
 
     private fun toArtist(d: JSONObject) = Artist(
@@ -187,18 +290,22 @@ object Archive {
         count = d.str("item_count").toDoubleOrNull()?.toInt() ?: 0,
     )
 
-    /** Years an artist has recordings for, newest first. Two tiny queries instead of paging everything. */
-    fun artistYears(artistId: String): List<Int> {
+    /** Years an artist has recordings for, newest first. Two tiny queries, asked at the same time. */
+    suspend fun artistYears(artistId: String): List<Int> = coroutineScope {
         val q = "${artistScope(artistId)} AND year:[1900 TO 2100]"
-        val first = search(q, "year", "year asc", 1).firstOrNull()?.str("year")?.toDoubleOrNull()?.toInt()
-        val last = search(q, "year", "year desc", 1).firstOrNull()?.str("year")?.toDoubleOrNull()?.toInt()
-        if (first == null || last == null) return emptyList()
-        return (last downTo first).toList()
+        val firstAsked = async { search(q, "year", "year asc", 1, DAY).firstOrNull()?.str("year")?.toDoubleOrNull()?.toInt() }
+        val lastAsked = async { search(q, "year", "year desc", 1, DAY).firstOrNull()?.str("year")?.toDoubleOrNull()?.toInt() }
+        val first = firstAsked.await()
+        val last = lastAsked.await()
+        if (first == null || last == null) emptyList() else (last downTo first).toList()
     }
 
-    fun showsForYear(artistId: String, year: Int): List<Show> =
-        groupShows(search("${artistScope(artistId)} AND year:$year", REC_FIELDS, "date asc", 2000)
+    suspend fun showsForYear(artistId: String, year: Int): List<Show> {
+        // This year's list grows as tapers upload; older years hardly change.
+        val age = if (year >= thisYear()) SEARCHES else DAY
+        return groupShows(search("${artistScope(artistId)} AND year:$year", REC_FIELDS, "date asc", 2000, age)
             .map(::toRecording))
+    }
 
     fun groupShows(recs: List<Recording>): List<Show> =
         recs.filter { it.id.isNotBlank() }
@@ -210,16 +317,16 @@ object Archive {
 
     // ---- Tapers --------------------------------------------------------------------------
 
-    fun byTaper(name: String): List<Recording> =
-        search("$ANY_TAPE AND taper:${phrase(name)}", REC_FIELDS, "date desc", 1000)
+    suspend fun byTaper(name: String): List<Recording> =
+        search("$ANY_TAPE AND taper:${phrase(name)}", REC_FIELDS, "date desc", 1000, 12 * HOUR)
             .map(::toRecording).filter { it.id.isNotBlank() }
 
     /** There is no taper index to browse, so we search recordings and tally the taper names on them. */
-    fun findTapers(text: String): List<TaperHit> {
+    suspend fun findTapers(text: String): List<TaperHit> {
         val w = words(text)
         if (w.isBlank()) return emptyList()
         val needle = clean(text).lowercase().split(" ")
-        return search("$ANY_TAPE AND taper:($w)", "taper", "downloads desc", 2000)
+        return search("$ANY_TAPE AND taper:($w)", "taper", "downloads desc", 2000, 12 * HOUR)
             .flatMap { it.strAll("taper") }
             .filter { name -> needle.all { it in name.lowercase() } }
             .groupingBy { it }.eachCount()
@@ -229,29 +336,43 @@ object Archive {
 
     // ---- Search / discovery --------------------------------------------------------------
 
-    fun searchRecordings(text: String): List<Recording> {
+    suspend fun searchRecordings(text: String): List<Recording> {
         val w = words(text)
         if (w.isBlank()) return emptyList()
-        // Shows BY the artist come first, newest first. Without this, a search for a sideman
-        // is buried under the famous bands he sat in with.
-        val byArtist = search("$ANY_TAPE AND creator:($w)", REC_FIELDS, "date desc", 200)
-        val mentions = search("$LIVE AND ($w)", REC_FIELDS, "downloads desc", 150)
-        return (byArtist + mentions).map(::toRecording)
-            .filter { it.id.isNotBlank() }
-            .distinctBy { it.id }
+        return coroutineScope {
+            // Shows BY the artist come first, newest first. Without this, a search for a sideman
+            // is buried under the famous bands he sat in with.
+            val byArtist = async { search("$ANY_TAPE AND creator:($w)", REC_FIELDS, "date desc", 200, SEARCHES) }
+            val mentions = async { search("$LIVE AND ($w)", REC_FIELDS, "downloads desc", 150, SEARCHES) }
+            (byArtist.await() + mentions.await()).map { toRecording(it) }
+                .filter { it.id.isNotBlank() }
+                .distinctBy { it.id }
+        }
     }
 
-    fun onThisDay(): List<Recording> {
+    /** What the Search screen shows: up to six bands, then shows. All four lookups go out at once. */
+    suspend fun searchAll(text: String): Pair<List<Artist>, List<Recording>> = coroutineScope {
+        val artists = async { searchArtists(text).take(6) }
+        val recs = async { searchRecordings(text) }
+        artists.await() to recs.await()
+    }
+
+    /** Today's month and day, like "05-08": the date On This Day looks up. */
+    fun today(): String {
         val cal = Calendar.getInstance()
-        val md = "%02d-%02d".format(cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
-        val dates = (1959..cal.get(Calendar.YEAR)).joinToString(" OR ") { "date:$it-$md" }
-        return search("$LIVE AND ($dates)", REC_FIELDS, "downloads desc", 300)
+        return String.format(Locale.US, "%02d-%02d", cal.get(Calendar.MONTH) + 1, cal.get(Calendar.DAY_OF_MONTH))
+    }
+
+    suspend fun onThisDay(): List<Recording> {
+        val md = today()
+        val dates = (1959..thisYear()).joinToString(" OR ") { "date:$it-$md" }
+        return search("$LIVE AND ($dates)", REC_FIELDS, "downloads desc", 300, 12 * HOUR)
             .map(::toRecording).filter { it.id.isNotBlank() }
     }
 
     /** Every band's tapes from one year, most-played first. */
-    fun topShowsOfYear(year: Int): List<Recording> =
-        search("$LIVE AND year:$year", REC_FIELDS, "downloads desc", 300)
+    suspend fun topShowsOfYear(year: Int): List<Recording> =
+        search("$LIVE AND year:$year", REC_FIELDS, "downloads desc", 300, if (year >= thisYear()) SEARCHES else 12 * HOUR)
             .map(::toRecording).filter { it.id.isNotBlank() }
 
     // ---- Screensaver footage ---------------------------------------------------------------
@@ -270,8 +391,8 @@ object Archive {
         "lava", "smoke", "ink", "lake", "beach", "garden", "bird", "butterfl", "night", "city lights", "leaves",
     )
 
-    fun videoClips(set: VideoSet): List<Clip> =
-        search("collection:${set.collection} AND mediatype:movies", "identifier,title", "downloads desc", 400)
+    suspend fun videoClips(set: VideoSet): List<Clip> =
+        search("collection:${set.collection} AND mediatype:movies", "identifier,title", "downloads desc", 400, WEEK)
             .map { Clip(it.str("identifier"), it.str("title")) }
             .filter { clip ->
                 val t = " " + clip.title.lowercase() + " "
@@ -279,8 +400,8 @@ object Archive {
             }
 
     /** The small streaming copy of a film, or null if the item has none. */
-    fun videoUrl(id: String): String? {
-        val files = JSONObject(get("$BASE/metadata/${Uri.encode(id)}")).optJSONArray("files") ?: return null
+    suspend fun videoUrl(id: String): String? {
+        val files = JSONObject(get("$BASE/metadata/${Uri.encode(id)}", WEEK)).optJSONArray("files") ?: return null
         val all = (0 until files.length()).mapNotNull { files.optJSONObject(it) }
             .filter { it.str("name").endsWith(".mp4", ignoreCase = true) }
         val pick = all.filter { it.str("format") == "h.264" }.minByOrNull { it.str("size").toLongOrNull() ?: Long.MAX_VALUE }
@@ -291,8 +412,8 @@ object Archive {
 
     // ---- One recording -------------------------------------------------------------------
 
-    fun detail(id: String): RecordingDetail {
-        val root = JSONObject(get("$BASE/metadata/${Uri.encode(id)}"))
+    suspend fun detail(id: String): RecordingDetail {
+        val root = JSONObject(get("$BASE/metadata/${Uri.encode(id)}", DAY))
         val m = root.optJSONObject("metadata") ?: throw IOException("That recording isn't on archive.org any more")
         val rec = toRecording(m)
         val files = root.optJSONArray("files") ?: JSONArray()

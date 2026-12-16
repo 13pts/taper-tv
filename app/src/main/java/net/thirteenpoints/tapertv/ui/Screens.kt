@@ -11,7 +11,6 @@ import androidx.compose.foundation.lazy.grid.itemsIndexed as gridItemsIndexed
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
@@ -47,8 +46,15 @@ private fun <T> LazyListScope.loaded(load: Load<T>?, content: LazyListScope.(T) 
 
 /** One card in the Home favorites strip: a band, a taper or a saved show. */
 @Composable
-private fun FavCard(title: String, kind: String, requestFocus: Boolean = false, onClick: () -> Unit) {
-    FocusCard(onClick, Modifier.width(172.dp), requestFocus = requestFocus) { focused ->
+private fun FavCard(
+    title: String,
+    kind: String,
+    requestFocus: Boolean = false,
+    onFocus: (() -> Unit)? = null,
+    warm: (() -> Unit)? = null,
+    onClick: () -> Unit,
+) {
+    FocusCard(onClick, Modifier.width(172.dp), requestFocus = requestFocus, onFocus = onFocus, warm = warm) { focused ->
         Column {
             Label(title, size = 15, bold = true, color = if (focused) Palette.Ink else Palette.Text)
             Label(kind, size = 12, color = if (focused) Palette.Ink else Palette.Dim)
@@ -71,13 +77,30 @@ fun HomeScreen(nav: Nav) {
     val favShows = Favorites.recordings.toList()
     val noFavs = favArtists.isEmpty() && favTapers.isEmpty() && favShows.isEmpty()
     val recents = History.played.take(3)
+    // The first time Home opens, focus goes to the first favorite, else the latest show, else the
+    // first tab. After that, Home opens on whatever you were on when you left it.
+    val mem = rememberFocusMemory(
+        when {
+            favArtists.isNotEmpty() -> "fav-a-" + favArtists[0].id
+            favTapers.isNotEmpty() -> "fav-t-" + favTapers[0]
+            favShows.isNotEmpty() -> "fav-s-" + favShows[0].id
+            recents.isNotEmpty() -> "recent-" + recents[0].recording.id
+            else -> "tab-0"
+        }
+    )
 
     var tab by rememberSaveable { mutableStateOf(0) }
     var byYear by rememberSaveable { mutableStateOf(false) }
     var open by rememberSaveable { mutableStateOf("") }
-    val artists = if (tab == 0) rememberLoad("home-artists") { Archive.topArtists() } else null
-    val today = if (tab == 3) rememberLoad("on-this-day") { Archive.onThisDay() } else null
+    val artists = if (tab == 0) rememberLoad(Specs.topArtists()) else null
+    val today = if (tab == 3) rememberLoad(Specs.onThisDay()) else null
     val thisYear = remember { java.util.Calendar.getInstance().get(java.util.Calendar.YEAR) }
+    // Laid out once per answer rather than every time Home redraws.
+    val artistList = artists.okValue
+    val artistRows = remember(artistList) { artistList?.chunked(4).orEmpty() }
+    val todayList = today.okValue
+    val sections = remember(todayList, byYear) { todayList?.let { daySections(it, byYear) }.orEmpty() }
+    val yearRows = remember(thisYear) { (thisYear downTo 1959).toList().chunked(8) }
 
     LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
         item {
@@ -97,10 +120,17 @@ fun HomeScreen(nav: Nav) {
                         },
                         onClick = { if (!Updater.busy) scope.launch { Updater.downloadAndInstall(context, update) } },
                         selected = true,
+                        requestFocus = mem.wants("update"),
+                        onFocus = { mem.mark("update") },
                     )
                     Spacer(Modifier.width(10.dp))
                 }
-                Chip("Settings", onClick = { nav.go(Screen.Settings) })
+                Chip(
+                    "Settings",
+                    onClick = { nav.go(Screen.Settings) },
+                    requestFocus = mem.wants("settings"),
+                    onFocus = { mem.mark("settings") },
+                )
             }
         }
 
@@ -111,19 +141,32 @@ fun HomeScreen(nav: Nav) {
                     size = 13, color = Palette.Dim, maxLines = 2)
             } else {
                 LazyRow(horizontalArrangement = gap) {
-                    itemsIndexed(favArtists) { i, a ->
-                        FavCard(a.name, "Band", requestFocus = i == 0) { nav.go(Screen.ArtistYears(a)) }
+                    itemsIndexed(favArtists) { _, a ->
+                        val k = "fav-a-" + a.id
+                        FavCard(a.name, "Band", mem.wants(k), { mem.mark(k) }, { Loads.warm(Specs.years(a.id)) }) {
+                            nav.go(Screen.ArtistYears(a))
+                        }
                     }
-                    itemsIndexed(favTapers) { i, t ->
-                        FavCard(t, "Taper", requestFocus = favArtists.isEmpty() && i == 0) { nav.go(Screen.Taper(t)) }
+                    itemsIndexed(favTapers) { _, t ->
+                        val k = "fav-t-$t"
+                        FavCard(t, "Taper", mem.wants(k), { mem.mark(k) }, { Loads.warm(Specs.taper(t)) }) {
+                            nav.go(Screen.Taper(t))
+                        }
                     }
-                    itemsIndexed(favShows) { i, rec ->
-                        FavCard(rec.artist.ifBlank { rec.title }, rec.date.ifBlank { "Show" },
-                            requestFocus = favArtists.isEmpty() && favTapers.isEmpty() && i == 0) {
+                    itemsIndexed(favShows) { _, rec ->
+                        val k = "fav-s-" + rec.id
+                        FavCard(
+                            rec.artist.ifBlank { rec.title }, rec.date.ifBlank { "Show" },
+                            mem.wants(k), { mem.mark(k) }, { Loads.warm(Specs.detail(rec.id)) },
+                        ) {
                             nav.go(Screen.RecordingPage(rec))
                         }
                     }
-                    item { FavCard("All favorites", "Open the full list") { nav.go(Screen.Favorites) } }
+                    item {
+                        FavCard("All favorites", "Open the full list", mem.wants("fav-all"), { mem.mark("fav-all") }) {
+                            nav.go(Screen.Favorites)
+                        }
+                    }
                 }
             }
         }
@@ -132,20 +175,30 @@ fun HomeScreen(nav: Nav) {
         item {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Label("Recents", size = 14, color = Palette.Dim, modifier = Modifier.weight(1f))
-                if (History.played.size > 3) Chip("See all", onClick = { nav.go(Screen.History) })
+                if (History.played.size > 3) {
+                    Chip(
+                        "See all",
+                        onClick = { nav.go(Screen.History) },
+                        requestFocus = mem.wants("recents-all"),
+                        onFocus = { mem.mark("recents-all") },
+                    )
+                }
             }
         }
         if (recents.isEmpty()) {
             item { Label("Nothing played yet. Shows you play land here.", size = 13, color = Palette.Dim) }
         } else {
-            itemsIndexed(recents, key = { _, p -> "recent-" + p.recording.id }) { i, p ->
+            itemsIndexed(recents, key = { _, p -> "recent-" + p.recording.id }) { _, p ->
                 val rec = p.recording
+                val k = "recent-" + rec.id
                 RowItem(
                     title = listOf(rec.artist, rec.date, rec.place).filter { it.isNotBlank() }.joinToString(" · ")
                         .ifBlank { rec.title },
                     trailing = playedWhen(p.at),
                     onClick = { nav.go(Screen.RecordingPage(rec)) },
-                    requestFocus = noFavs && i == 0,
+                    requestFocus = mem.wants(k),
+                    onFocus = { mem.mark(k) },
+                    warm = { Loads.warm(Specs.detail(rec.id)) },
                 )
             }
         }
@@ -154,11 +207,13 @@ fun HomeScreen(nav: Nav) {
         item {
             Row(horizontalArrangement = gap, modifier = Modifier.padding(top = 4.dp)) {
                 homeTabs.forEachIndexed { i, name ->
+                    val k = "tab-$i"
                     FocusCard(
                         onClick = { tab = i },
                         modifier = Modifier.weight(1f),
                         selected = tab == i,
-                        requestFocus = noFavs && recents.isEmpty() && i == 0,
+                        requestFocus = mem.wants(k),
+                        onFocus = { mem.mark(k) },
                     ) { focused ->
                         Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                             Label(name, size = 16, bold = tab == i,
@@ -171,13 +226,23 @@ fun HomeScreen(nav: Nav) {
 
         when (tab) {
             0 -> {
-                item { RowItem("Search every band", onClick = { nav.go(Screen.Artists) }, trailing = "▸") }
-                loaded(artists) { list ->
-                    list.chunked(4).forEach { row ->
+                item {
+                    RowItem("Search every band", onClick = { nav.go(Screen.Artists) }, trailing = "▸",
+                        requestFocus = mem.wants("bands"), onFocus = { mem.mark("bands") })
+                }
+                loaded(artists) {
+                    artistRows.forEach { row ->
                         item {
                             Row(horizontalArrangement = gap) {
                                 row.forEach { a ->
-                                    FocusCard(onClick = { nav.go(Screen.ArtistYears(a)) }, modifier = Modifier.weight(1f)) { focused ->
+                                    val k = "artist-" + a.id
+                                    FocusCard(
+                                        onClick = { nav.go(Screen.ArtistYears(a)) },
+                                        modifier = Modifier.weight(1f),
+                                        requestFocus = mem.wants(k),
+                                        onFocus = { mem.mark(k) },
+                                        warm = { Loads.warm(Specs.years(a.id)) },
+                                    ) { focused ->
                                         Column {
                                             Label(a.name, size = 15, bold = true, color = if (focused) Palette.Ink else Palette.Text)
                                             Label(if (a.count > 0) "${a.count} recordings" else "Live recordings",
@@ -192,7 +257,10 @@ fun HomeScreen(nav: Nav) {
                 }
             }
             1 -> {
-                item { RowItem("Search tapers by name", onClick = { nav.go(Screen.Tapers) }, trailing = "▸") }
+                item {
+                    RowItem("Search tapers by name", onClick = { nav.go(Screen.Tapers) }, trailing = "▸",
+                        requestFocus = mem.wants("tapers"), onFocus = { mem.mark("tapers") })
+                }
                 if (favTapers.isEmpty()) {
                     item {
                         Label("You're not following any tapers yet. Open a show and hit \"More from…\" to find one.",
@@ -200,17 +268,27 @@ fun HomeScreen(nav: Nav) {
                     }
                 } else {
                     itemsIndexed(favTapers) { _, name ->
-                        RowItem(name, onClick = { nav.go(Screen.Taper(name)) }, trailing = "Following")
+                        val k = "taper-$name"
+                        RowItem(name, onClick = { nav.go(Screen.Taper(name)) }, trailing = "Following",
+                            requestFocus = mem.wants(k), onFocus = { mem.mark(k) },
+                            warm = { Loads.warm(Specs.taper(name)) })
                     }
                 }
             }
             2 -> {
                 item { Label("Pick a year to see its most-played shows, every band.", size = 13, color = Palette.Dim) }
-                (thisYear downTo 1959).toList().chunked(8).forEach { row ->
+                yearRows.forEach { row ->
                     item {
                         Row(horizontalArrangement = gap) {
                             row.forEach { y ->
-                                FocusCard(onClick = { nav.go(Screen.DateYear(y)) }, modifier = Modifier.weight(1f)) { focused ->
+                                val k = "year-$y"
+                                FocusCard(
+                                    onClick = { nav.go(Screen.DateYear(y)) },
+                                    modifier = Modifier.weight(1f),
+                                    requestFocus = mem.wants(k),
+                                    onFocus = { mem.mark(k) },
+                                    warm = { Loads.warm(Specs.topOfYear(y)) },
+                                ) { focused ->
                                     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                         Label("$y", size = 15, bold = true, color = if (focused) Palette.Ink else Palette.Text)
                                     }
@@ -224,28 +302,36 @@ fun HomeScreen(nav: Nav) {
             else -> {
                 item {
                     Row(horizontalArrangement = gap) {
-                        Chip("By band", onClick = { byYear = false; open = "" }, selected = !byYear)
-                        Chip("By year", onClick = { byYear = true; open = "" }, selected = byYear)
+                        Chip("By band", onClick = { byYear = false; open = "" }, selected = !byYear,
+                            requestFocus = mem.wants("otd-band"), onFocus = { mem.mark("otd-band") })
+                        Chip("By year", onClick = { byYear = true; open = "" }, selected = byYear,
+                            requestFocus = mem.wants("otd-year"), onFocus = { mem.mark("otd-year") })
                     }
                 }
                 loaded(today) { recs ->
                     if (recs.isEmpty()) {
                         item { Label("Nothing in the archive for today's date.", color = Palette.Dim) }
                     } else {
-                        daySections(recs, byYear).forEach { section ->
+                        sections.forEach { section ->
                             val isOpen = open == section.title
                             val n = section.shows.size
+                            val k = "otd-" + section.title
                             item {
                                 RowItem(
                                     title = section.title,
                                     onClick = { open = if (isOpen) "" else section.title },
                                     trailing = (if (n == 1) "1 show" else "$n shows") + if (isOpen) "  ▾" else "  ▸",
                                     selected = isOpen,
+                                    requestFocus = mem.wants(k),
+                                    onFocus = { mem.mark(k) },
                                 )
                             }
                             if (isOpen) {
                                 itemsIndexed(section.shows) { _, group ->
-                                    Box(Modifier.padding(start = 28.dp)) { ShowGroupRow(group, nav) }
+                                    val sk = "otd-show-" + group.best.id
+                                    Box(Modifier.padding(start = 28.dp)) {
+                                        ShowGroupRow(group, nav, requestFocus = mem.wants(sk), onFocus = { mem.mark(sk) })
+                                    }
                                 }
                             }
                         }
@@ -259,13 +345,18 @@ fun HomeScreen(nav: Nav) {
 /** Every band's shows from one year, most-played first. Reached from Home's Date tab. */
 @Composable
 fun DateYearScreen(year: Int, nav: Nav) {
-    val load = rememberLoad("date-year", year) { Archive.topShowsOfYear(year) }
+    val load = rememberLoad(Specs.topOfYear(year))
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("$year", "The year's most-played shows, every band")
         LoadBox(load) { recs ->
-            if (recs.isEmpty()) Label("Nothing in the archive for $year.", color = Palette.Dim)
+            val groups = remember(recs) { groupByShow(recs) }
+            if (groups.isEmpty()) Label("Nothing in the archive for $year.", color = Palette.Dim)
             else LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
-                itemsIndexed(groupByShow(recs)) { i, group -> ShowGroupRow(group, nav, requestFocus = i == 0) }
+                itemsIndexed(groups) { i, group ->
+                    val k = "show-" + group.best.id
+                    ShowGroupRow(group, nav, requestFocus = mem.wants(k, i), onFocus = { mem.mark(k) })
+                }
             }
         }
     }
@@ -291,7 +382,7 @@ fun SettingsScreen() {
                 onClick = {
                     beta = !beta
                     Updater.setBeta(context, beta)
-                    scope.launch { Updater.check(context) }
+                    scope.launch { Updater.check(context, force = true) }
                 },
             )
             RowItem(
@@ -314,8 +405,9 @@ fun SettingsScreen() {
 
 // ---- Artists ---------------------------------------------------------------------------
 
+/** [firstByDefault]: with nothing remembered, the first band takes focus (not while searching). */
 @Composable
-fun ArtistGrid(artists: List<Artist>, nav: Nav, focusFirst: Boolean) {
+fun ArtistGrid(artists: List<Artist>, nav: Nav, mem: FocusMemory, firstByDefault: Boolean) {
     LazyVerticalGrid(
         columns = GridCells.Fixed(3),
         state = rememberLazyGridState(),
@@ -323,10 +415,13 @@ fun ArtistGrid(artists: List<Artist>, nav: Nav, focusFirst: Boolean) {
         verticalArrangement = gap,
     ) {
         gridItemsIndexed(artists) { i, a ->
+            val k = "artist-" + a.id
             FocusCard(
                 onClick = { nav.go(Screen.ArtistYears(a)) },
                 modifier = Modifier.fillMaxWidth(),
-                requestFocus = focusFirst && i == 0,
+                requestFocus = if (firstByDefault) mem.wants(k, i) else mem.wants(k),
+                onFocus = { mem.mark(k) },
+                warm = { Loads.warm(Specs.years(a.id)) },
             ) { focused ->
                 Column {
                     Label(a.name, size = 16, bold = true, color = if (focused) Palette.Ink else Palette.Text)
@@ -348,23 +443,23 @@ fun ArtistGrid(artists: List<Artist>, nav: Nav, focusFirst: Boolean) {
 fun ArtistsScreen(nav: Nav) {
     var text by rememberSaveable { mutableStateOf("") }
     val query = debounced(text)
-    val load = rememberLoad(query) {
-        if (query.isBlank()) Archive.topArtists() else Archive.searchArtists(query)
-    }
+    val load = rememberLoad(if (query.isBlank()) Specs.topArtists() else Specs.artistSearch(query))
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("Artists", if (query.isBlank()) "Most-played bands first" else "Bands matching \"$query\"")
         SearchField(text, { text = it }, "Find a band or artist")
         LoadBox(load) { list ->
             if (list.isEmpty()) Label("No bands found.", color = Palette.Dim)
-            else ArtistGrid(list, nav, focusFirst = query.isBlank())
+            else ArtistGrid(list, nav, mem, firstByDefault = query.isBlank())
         }
     }
 }
 
 @Composable
 fun ArtistYearsScreen(artist: Artist, nav: Nav) {
-    val load = rememberLoad(artist.id) { Archive.artistYears(artist.id) }
+    val load = rememberLoad(Specs.years(artist.id))
     val fav = Favorites.hasArtist(artist.id)
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle(artist.name, "Pick a year")
         Row(Modifier.padding(bottom = 12.dp)) {
@@ -379,10 +474,13 @@ fun ArtistYearsScreen(artist: Artist, nav: Nav) {
                 verticalArrangement = gap,
             ) {
                 gridItemsIndexed(years) { i, y ->
+                    val k = "year-$y"
                     FocusCard(
                         onClick = { nav.go(Screen.Year(artist, y)) },
                         modifier = Modifier.fillMaxWidth(),
-                        requestFocus = i == 0,
+                        requestFocus = mem.wants(k, i),
+                        onFocus = { mem.mark(k) },
+                        warm = { Loads.warm(Specs.shows(artist.id, y)) },
                     ) { focused ->
                         Label(y.toString(), size = 17, bold = true, color = if (focused) Palette.Ink else Palette.Text)
                     }
@@ -394,7 +492,8 @@ fun ArtistYearsScreen(artist: Artist, nav: Nav) {
 
 @Composable
 fun YearScreen(artist: Artist, year: Int, nav: Nav) {
-    val load = rememberLoad(artist.id, year) { Archive.showsForYear(artist.id, year) }
+    val load = rememberLoad(Specs.shows(artist.id, year))
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("${artist.name} · $year", "Pick a show")
         LoadBox(load) { shows ->
@@ -402,12 +501,15 @@ fun YearScreen(artist: Artist, year: Int, nav: Nav) {
             else LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
                 itemsIndexed(shows) { i, show ->
                     val n = show.sources.size
+                    val k = "show-" + show.date
                     RowItem(
                         title = show.date.ifBlank { "Undated" },
                         subtitle = show.place,
                         trailing = if (n == 1) "1 version" else "$n versions",
                         onClick = { nav.go(Screen.RecordingPage(bestOf(show.sources), show.sources)) },
-                        requestFocus = i == 0,
+                        requestFocus = mem.wants(k, i),
+                        onFocus = { mem.mark(k) },
+                        warm = { Loads.warm(Specs.detail(bestOf(show.sources).id)) },
                     )
                 }
             }
@@ -425,6 +527,7 @@ private enum class SourceSort(val label: String) {
 fun ShowSourcesScreen(artistName: String, show: Show, nav: Nav) {
     var sortName by rememberSaveable { mutableStateOf(SourceSort.Rating.name) }
     val sort = SourceSort.valueOf(sortName)
+    val mem = rememberFocusMemory()
     val sources = remember(show, sort) {
         when (sort) {
             SourceSort.Rating -> show.sources.sortedWith(
@@ -445,12 +548,15 @@ fun ShowSourcesScreen(artistName: String, show: Show, nav: Nav) {
         }
         LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
             itemsIndexed(sources) { i, rec ->
+                val k = "src-" + rec.id
                 RowItem(
                     title = rec.taper.ifBlank { "Unknown taper" },
                     subtitle = rec.source.ifBlank { rec.id },
                     trailing = stats(rec),
                     onClick = { nav.go(Screen.RecordingPage(rec, show.sources)) },
-                    requestFocus = i == 0,
+                    requestFocus = mem.wants(k, i),
+                    onFocus = { mem.mark(k) },
+                    warm = { Loads.warm(Specs.detail(rec.id)) },
                 )
             }
         }
@@ -461,9 +567,14 @@ fun ShowSourcesScreen(artistName: String, show: Show, nav: Nav) {
 
 @Composable
 fun RecordingScreen(rec: Recording, versions: List<Recording>, nav: Nav, player: PlayerConnection) {
-    val load = rememberLoad(rec.id) { Archive.detail(rec.id) }
+    val load = rememberLoad(Specs.detail(rec.id))
     val fav = Favorites.hasRecording(rec.id)
+    val mem = rememberFocusMemory("play")
     LoadBox(load) { detail ->
+        // Open the connections the first track needs now, so Play starts sooner.
+        LaunchedEffect(detail.recording.id) {
+            detail.tracks.firstOrNull()?.let { Archive.warmStream(it.url) }
+        }
         val r = detail.recording
         val playingThis = player.recordingId == r.id
         Row {
@@ -471,7 +582,8 @@ fun RecordingScreen(rec: Recording, versions: List<Recording>, nav: Nav, player:
                 Label(r.artist.ifBlank { rec.artist }, size = 24, bold = true, maxLines = 2)
                 Label(listOf(r.date, r.place).filter { it.isNotBlank() }.joinToString(" · "), size = 15, maxLines = 2)
                 if (stats(rec).isNotBlank()) Label(stats(rec), size = 13, color = Palette.Gold)
-                Chip("▶ Play show", onClick = { player.play(detail, 0) }, requestFocus = true)
+                Chip("▶ Play show", onClick = { player.play(detail, 0) },
+                    requestFocus = mem.wants("play"), onFocus = { mem.mark("play") })
                 if (versions.size > 1) {
                     val isBest = bestOf(versions).id == rec.id
                     Chip(
@@ -482,12 +594,25 @@ fun RecordingScreen(rec: Recording, versions: List<Recording>, nav: Nav, player:
                                 Show(r.date.ifBlank { rec.date }, r.place.ifBlank { rec.place }, versions),
                             ))
                         },
+                        requestFocus = mem.wants("versions"),
+                        onFocus = { mem.mark("versions") },
                     )
                 }
-                Chip(if (fav) "★ Saved show" else "☆ Save show", onClick = { Favorites.toggle(rec.copy(taper = r.taper.ifBlank { rec.taper })) }, selected = fav)
+                Chip(
+                    if (fav) "★ Saved show" else "☆ Save show",
+                    onClick = { Favorites.toggle(rec.copy(taper = r.taper.ifBlank { rec.taper })) },
+                    selected = fav,
+                    requestFocus = mem.wants("save"),
+                    onFocus = { mem.mark("save") },
+                )
                 // A recording can credit several tapers; link each one.
                 r.taper.split(",", ";", "&", " and ").map { it.trim() }.filter { it.length > 1 }.distinct().take(3)
-                    .forEach { name -> Chip("More from $name", onClick = { nav.go(Screen.Taper(name)) }) }
+                    .forEach { name ->
+                        val k = "taper-$name"
+                        Chip("More from $name", onClick = { nav.go(Screen.Taper(name)) },
+                            requestFocus = mem.wants(k), onFocus = { mem.mark(k) },
+                            warm = { Loads.warm(Specs.taper(name)) })
+                    }
                 if (r.taper.isBlank()) Label("Taper not credited", size = 13, color = Palette.Dim)
                 if (r.source.isNotBlank()) Label("Source: ${r.source}", size = 12, color = Palette.Dim, maxLines = 3)
                 if (detail.lineage.isNotBlank()) Label("Lineage: ${detail.lineage}", size = 12, color = Palette.Dim, maxLines = 3)
@@ -500,11 +625,14 @@ fun RecordingScreen(rec: Recording, versions: List<Recording>, nav: Nav, player:
                 } else {
                     LazyColumn(state = rememberLazyListState(), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         itemsIndexed(detail.tracks) { i, t ->
+                            val k = "track-$i"
                             RowItem(
                                 title = "${i + 1}. ${t.title}",
                                 trailing = if (t.lengthSec > 0) clock(t.lengthSec.toLong()) else "",
                                 selected = playingThis && player.trackIndex == i,
                                 onClick = { player.play(detail, i) },
+                                requestFocus = mem.wants(k),
+                                onFocus = { mem.mark(k) },
                             )
                         }
                     }
@@ -518,9 +646,10 @@ fun RecordingScreen(rec: Recording, versions: List<Recording>, nav: Nav, player:
 
 @Composable
 fun TaperScreen(name: String, nav: Nav) {
-    val load = rememberLoad(name) { Archive.byTaper(name) }
+    val load = rememberLoad(Specs.taper(name))
     var byArtist by rememberSaveable { mutableStateOf(false) }
     val fav = Favorites.hasTaper(name)
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle(name, "Everything this taper has in the archive")
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = gap) {
@@ -535,12 +664,15 @@ fun TaperScreen(name: String, nav: Nav) {
             }
             if (sorted.isEmpty()) Label("No recordings credited to that name.", color = Palette.Dim)
             else {
-                val bands = sorted.map { it.artist }.distinct().size
+                val bands = remember(sorted) { sorted.map { it.artist }.distinct().size }
                 val groups = remember(sorted) { groupByShow(sorted) }
                 Label("${groups.size} shows · ${sorted.size} recordings · $bands bands", size = 13,
                     color = Palette.Dim, modifier = Modifier.padding(bottom = 8.dp))
                 LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
-                    itemsIndexed(groups) { i, group -> ShowGroupRow(group, nav, requestFocus = i == 0) }
+                    itemsIndexed(groups) { i, group ->
+                        val k = "show-" + group.best.id
+                        ShowGroupRow(group, nav, requestFocus = mem.wants(k, i), onFocus = { mem.mark(k) })
+                    }
                 }
             }
         }
@@ -551,6 +683,7 @@ fun TaperScreen(name: String, nav: Nav) {
 fun TapersScreen(nav: Nav) {
     var text by rememberSaveable { mutableStateOf("") }
     val query = debounced(text)
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("Tapers", "Search a taper's name, or pick one you follow")
         SearchField(text, { text = it }, "Taper name")
@@ -561,18 +694,24 @@ fun TapersScreen(nav: Nav) {
             } else {
                 LazyColumn(verticalArrangement = gap) {
                     itemsIndexed(Favorites.tapers.toList()) { i, name ->
-                        RowItem(name, onClick = { nav.go(Screen.Taper(name)) }, trailing = "Following", requestFocus = i == 0)
+                        val k = "taper-$name"
+                        RowItem(name, onClick = { nav.go(Screen.Taper(name)) }, trailing = "Following",
+                            requestFocus = mem.wants(k, i), onFocus = { mem.mark(k) },
+                            warm = { Loads.warm(Specs.taper(name)) })
                     }
                 }
             }
         } else {
-            val load = rememberLoad(query) { Archive.findTapers(query) }
+            val load = rememberLoad(Specs.taperSearch(query))
             LoadBox(load) { hits ->
                 if (hits.isEmpty()) Label("No tapers by that name.", color = Palette.Dim)
                 else LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
                     itemsIndexed(hits) { _, hit ->
+                        val k = "taper-" + hit.name
                         RowItem(hit.name, onClick = { nav.go(Screen.Taper(hit.name)) },
-                            trailing = "${hit.count} of the top matches")
+                            trailing = "${hit.count} of the top matches",
+                            requestFocus = mem.wants(k), onFocus = { mem.mark(k) },
+                            warm = { Loads.warm(Specs.taper(hit.name)) })
                     }
                 }
             }
@@ -586,18 +725,27 @@ fun TapersScreen(nav: Nav) {
 fun SearchScreen(nav: Nav) {
     var text by rememberSaveable { mutableStateOf("") }
     val query = debounced(text)
+    // Nothing takes focus on its own here, so typing isn't interrupted; coming Back lands on the result you opened.
+    val mem = rememberFocusMemory(FocusMemory.NONE)
     Column {
         ScreenTitle("Search", "Try a band, a venue, a city, or a date like 1977-05-08")
         SearchField(text, { text = it }, "Search the Live Music Archive")
         if (query.isNotBlank()) {
-            val load = rememberLoad(query) { Archive.searchArtists(query).take(6) to Archive.searchRecordings(query) }
+            val load = rememberLoad(Specs.search(query))
             LoadBox(load) { (artists, recs) ->
+                val groups = remember(recs) { groupByShow(recs) }
                 if (artists.isEmpty() && recs.isEmpty()) Label("Nothing matched.", color = Palette.Dim)
                 else LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
                     itemsIndexed(artists) { _, a ->
-                        RowItem(a.name, onClick = { nav.go(Screen.ArtistYears(a)) }, trailing = "Band")
+                        val k = "band-" + a.id
+                        RowItem(a.name, onClick = { nav.go(Screen.ArtistYears(a)) }, trailing = "Band",
+                            requestFocus = mem.wants(k), onFocus = { mem.mark(k) },
+                            warm = { Loads.warm(Specs.years(a.id)) })
                     }
-                    itemsIndexed(groupByShow(recs)) { _, group -> ShowGroupRow(group, nav) }
+                    itemsIndexed(groups) { _, group ->
+                        val k = "show-" + group.best.id
+                        ShowGroupRow(group, nav, requestFocus = mem.wants(k), onFocus = { mem.mark(k) })
+                    }
                 }
             }
         }
@@ -628,9 +776,10 @@ private fun daySections(recs: List<Recording>, byYear: Boolean): List<DaySection
 
 @Composable
 fun OnThisDayScreen(nav: Nav) {
-    val load = rememberLoad("on-this-day") { Archive.onThisDay() }
+    val load = rememberLoad(Specs.onThisDay())
     var byYear by rememberSaveable { mutableStateOf(false) }
     var open by rememberSaveable { mutableStateOf("") }
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("On This Day", "Shows played on today's date. Pick a band or a year to open it.")
         Row(Modifier.padding(bottom = 12.dp), horizontalArrangement = gap) {
@@ -649,18 +798,23 @@ fun OnThisDayScreen(nav: Nav) {
                     sections.forEachIndexed { i, section ->
                         val isOpen = open == section.title
                         val n = section.shows.size
+                        val k = "section-" + section.title
                         item {
                             RowItem(
                                 title = section.title,
                                 onClick = { open = if (isOpen) "" else section.title },
                                 trailing = (if (n == 1) "1 show" else "$n shows") + if (isOpen) "  ▾" else "  ▸",
                                 selected = isOpen,
-                                requestFocus = i == 0,
+                                requestFocus = mem.wants(k, i),
+                                onFocus = { mem.mark(k) },
                             )
                         }
                         if (isOpen) {
                             itemsIndexed(section.shows) { _, group ->
-                                Box(Modifier.padding(start = 28.dp)) { ShowGroupRow(group, nav) }
+                                val sk = "show-" + group.best.id
+                                Box(Modifier.padding(start = 28.dp)) {
+                                    ShowGroupRow(group, nav, requestFocus = mem.wants(sk), onFocus = { mem.mark(sk) })
+                                }
                             }
                         }
                     }
@@ -675,22 +829,30 @@ fun FavoritesScreen(nav: Nav) {
     val artists = Favorites.artists.toList()
     val tapers = Favorites.tapers.toList()
     val recs = Favorites.recordings.toList()
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("Favorites")
         if (artists.isEmpty() && tapers.isEmpty() && recs.isEmpty()) {
             Label("Nothing saved yet. Star a band, follow a taper, or save a show.", color = Palette.Dim, maxLines = 2)
         } else {
             LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
+                // Indexes run across all three lists, so with nothing remembered the very first row takes focus.
                 itemsIndexed(artists) { i, a ->
-                    RowItem(a.name, onClick = { nav.go(Screen.ArtistYears(a)) }, trailing = "Band", requestFocus = i == 0)
+                    val k = "band-" + a.id
+                    RowItem(a.name, onClick = { nav.go(Screen.ArtistYears(a)) }, trailing = "Band",
+                        requestFocus = mem.wants(k, i), onFocus = { mem.mark(k) },
+                        warm = { Loads.warm(Specs.years(a.id)) })
                 }
                 itemsIndexed(tapers) { i, t ->
+                    val k = "taper-$t"
                     RowItem(t, onClick = { nav.go(Screen.Taper(t)) }, trailing = "Taper",
-                        requestFocus = artists.isEmpty() && i == 0)
+                        requestFocus = mem.wants(k, artists.size + i), onFocus = { mem.mark(k) },
+                        warm = { Loads.warm(Specs.taper(t)) })
                 }
                 itemsIndexed(recs) { i, rec ->
+                    val k = "show-" + rec.id
                     RecordingRow(rec, onClick = { nav.go(Screen.RecordingPage(rec)) },
-                        requestFocus = artists.isEmpty() && tapers.isEmpty() && i == 0)
+                        requestFocus = mem.wants(k, artists.size + tapers.size + i), onFocus = { mem.mark(k) })
                 }
             }
         }
@@ -718,6 +880,7 @@ private fun playedWhen(at: Long): String {
 fun HistoryScreen(nav: Nav) {
     val played = History.played.toList()
     var confirm by remember { mutableStateOf(false) }
+    val mem = rememberFocusMemory()
     Column {
         ScreenTitle("Recently Played", "Shows played on this TV, newest first")
         if (played.isEmpty()) {
@@ -726,6 +889,7 @@ fun HistoryScreen(nav: Nav) {
             LazyColumn(state = rememberLazyListState(), verticalArrangement = gap) {
                 itemsIndexed(played, key = { _, p -> p.recording.id }) { i, p ->
                     val rec = p.recording
+                    val k = "show-" + rec.id
                     RowItem(
                         title = listOf(rec.artist, rec.date).filter { it.isNotBlank() }.joinToString(" · ")
                             .ifBlank { rec.title },
@@ -733,7 +897,9 @@ fun HistoryScreen(nav: Nav) {
                             .filter { it.isNotBlank() }.joinToString("  —  "),
                         trailing = playedWhen(p.at),
                         onClick = { nav.go(Screen.RecordingPage(rec)) },
-                        requestFocus = i == 0,
+                        requestFocus = mem.wants(k, i),
+                        onFocus = { mem.mark(k) },
+                        warm = { Loads.warm(Specs.detail(rec.id)) },
                     )
                 }
                 item {

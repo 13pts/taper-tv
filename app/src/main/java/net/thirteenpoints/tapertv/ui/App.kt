@@ -133,14 +133,17 @@ fun App(player: PlayerConnection) {
         onDispose { view.keepScreenOn = false }
     }
 
-    val colors = darkColorScheme(
-        primary = Palette.Gold,
-        onPrimary = Palette.Ink,
-        background = Palette.Bg,
-        onBackground = Palette.Text,
-        surface = Palette.Bg,
-        onSurface = Palette.Text,
-    )
+    // Made once: a new scheme on every recomposition would redraw everything that reads the theme.
+    val colors = remember {
+        darkColorScheme(
+            primary = Palette.Gold,
+            onPrimary = Palette.Ink,
+            background = Palette.Bg,
+            onBackground = Palette.Text,
+            surface = Palette.Bg,
+            onSurface = Palette.Text,
+        )
+    }
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = Palette.Bg) {
             if (saverOn) {
@@ -156,7 +159,11 @@ fun App(player: PlayerConnection) {
                 Column(Modifier.fillMaxSize().padding(end = RailWidth + 14.dp)) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         holder.SaveableStateProvider(depth) {
-                            ScreenHost(current, nav, player)
+                            // Each visit to a screen lets one card take focus by itself, then the remote rules.
+                            val claim = remember(current) { FocusClaim() }
+                            CompositionLocalProvider(LocalFocusClaim provides claim) {
+                                ScreenHost(current, nav, player)
+                            }
                         }
                     }
                     if (player.hasMedia && current !is Screen.NowPlaying) {

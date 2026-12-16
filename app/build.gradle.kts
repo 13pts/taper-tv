@@ -29,7 +29,14 @@ android {
     }
 
     buildTypes {
+        // CI builds this type (the workflow runs assembleDebug), so it is what every TV runs. It is set
+        // up like a release: not debuggable, and shrunk and optimized by R8. A debuggable, unoptimized
+        // Compose app runs several times slower, which a TV box's small CPU feels on every key press.
         getByName("debug") {
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("shared")
         }
     }

@@ -53,7 +53,10 @@ object Loads {
 
     class Got(val value: Any?, val stale: Boolean)
 
-    private class Kept(val value: Any?, val at: Long, val weight: Int)
+    /** Where a kept result stands: none kept, current, built from a stale copy, or due a look at the cache. */
+    enum class Freshness { None, Current, Stale, Due }
+
+    private class Kept(val value: Any?, val at: Long, val stale: Boolean, val weight: Int)
 
     private val lock = Any()
     private val kept = LinkedHashMap<String, Kept>(32, 0.75f, true)
@@ -66,10 +69,14 @@ object Loads {
     @Suppress("UNCHECKED_CAST")
     fun <T> peek(key: String): T? = synchronized(lock) { kept[key]?.value as T? }
 
-    fun isCurrent(key: String): Boolean {
+    fun freshness(key: String): Freshness {
         synchronized(lock) {
-            val k = kept[key] ?: return false
-            return System.currentTimeMillis() - k.at < CURRENT_MS
+            val k = kept[key] ?: return Freshness.None
+            return when {
+                k.stale -> Freshness.Stale
+                System.currentTimeMillis() - k.at < CURRENT_MS -> Freshness.Current
+                else -> Freshness.Due
+            }
         }
     }
 
@@ -77,14 +84,14 @@ object Loads {
     suspend fun quick(key: String, block: suspend () -> Any?): Got =
         share(quickJobs, key) {
             val (value, stale) = Archive.quickPass(block)
-            Got(keep(key, value), stale)
+            Got(keep(key, value, stale), stale)
         }.await()
 
     /** The fresh answer: archive.org is asked again for anything past its fresh-for time. Null if that fails. */
     suspend fun fresh(key: String, block: suspend () -> Any?): Any? =
         share(freshJobs, key) {
             try {
-                keep(key, Archive.freshPass(block))
+                keep(key, Archive.freshPass(block), stale = false)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -125,13 +132,13 @@ object Loads {
     }
 
     /** Keeps [value] for [key]. If it equals what was kept, the kept object stays, so a screen sees no change. */
-    private fun keep(key: String, value: Any?): Any? {
+    private fun keep(key: String, value: Any?, stale: Boolean): Any? {
         val old = synchronized(lock) { kept[key]?.value }
         val v = if (old != null && old == value) old else value
         val w = weigh(v)
         synchronized(lock) {
             kept.remove(key)?.let { weight -= it.weight }
-            kept[key] = Kept(v, System.currentTimeMillis(), w)
+            kept[key] = Kept(v, System.currentTimeMillis(), stale, w)
             weight += w
             val iter = kept.entries.iterator()
             while (weight > MAX_WEIGHT && iter.hasNext()) {
@@ -169,12 +176,18 @@ fun <T> rememberLoad(spec: Spec<T>): Load<T> {
     }
     val block by rememberUpdatedState(spec.block)
     LaunchedEffect(key) {
-        if (state is Load.Ok && Loads.isCurrent(key)) return@LaunchedEffect
+        val freshness = Loads.freshness(key)
+        if (state is Load.Ok && freshness == Loads.Freshness.Current) return@LaunchedEffect
         try {
-            val first = Loads.quick(key) { block() }
-            @Suppress("UNCHECKED_CAST")
-            state = Load.Ok(first.value as T)
-            if (first.stale) {
+            // Already showing a copy known to be stale (a prefetch found it): go straight for a fresh one.
+            var stale = state is Load.Ok && freshness == Loads.Freshness.Stale
+            if (!stale) {
+                val first = Loads.quick(key) { block() }
+                @Suppress("UNCHECKED_CAST")
+                state = Load.Ok(first.value as T)
+                stale = first.stale
+            }
+            if (stale) {
                 val newer = Loads.fresh(key) { block() } ?: return@LaunchedEffect
                 @Suppress("UNCHECKED_CAST")
                 state = Load.Ok(newer as T)

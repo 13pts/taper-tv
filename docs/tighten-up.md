@@ -4,7 +4,7 @@ Shortcuts taken to get v1 on the TV. None of these block using it.
 
 - [ ] **Never run on a real TV before the first PR.** Built blind in CI; first boot is the real test.
 - [ ] **Focus styling is hand-rolled** on plain Compose instead of the Compose-for-TV library. Works with the D-pad; swap to `androidx.tv` for proper focus restoration.
-- [ ] **Back returns to the top of a list**, not the row you left. Scroll position is kept; focus is not.
+- [x] **Back returns to the top of a list**, not the row you left. Fixed in #17: Back lands on the row you left.
 - [ ] **No global taper index.** archive.org has no cheap "list all tapers" call, so Tapers is search + follow. A nightly-built index (Cloudflare Worker) would allow real A–Z browsing.
 - [ ] **Taper names are whatever the uploader typed.** "J. Smith" and "John Smith" are two tapers. Needs an alias map.
 - [ ] **Tapers Section artists are grouped by typed name.** "John Scofield" also pulls "John Scofield Band", but "Medeski Scofield Martin & Wood" shows up under four spellings. Needs a name-merge pass.
@@ -34,5 +34,10 @@ Shortcuts taken to get v1 on the TV. None of these block using it.
 - [ ] **Home-screen card and Recently Played row were built away from the TV.** Projectivy's side (how it lists app channels, what it draws on the Now Playing card) was read from its changelog, not tested.
 - [ ] **The Recently Played row is rebuilt from scratch** whenever the list changes: old cards out, new cards in. Fine for 15 cards; updating in place would be gentler on the launcher.
 - [ ] **Tape-label pictures use Caprasimo**, a free Cooper-style font that's close to the logo's lettering but isn't it.
+- [ ] **The shipped build is the `debug` build type set up like a release** (#17). CI runs `assembleDebug`, and moving to a proper `release` build means editing the workflow. Rename it the next time the workflow changes.
+- [ ] **Cache and prefetch numbers are educated guesses** (#17): how long answers count as fresh, the 24 MB cache folder, the 350 ms rest before a prefetch and two prefetches at once. None tuned on a TV.
+- [ ] **A refresh can shift a list under you** (#17). When an old copy is swapped for a fresh one, new shows slide in, so the row under focus can change.
+- [ ] **Back only finds your row if it's still there** (#17). Focus is remembered by what a row shows (band, date, recording). If a refresh drops that row, nothing has focus until you press a direction.
+- [ ] **No baseline profile for TaperTV's own code.** The libraries' profiles are in the APK; one for the app's screens needs a run on a device (Macrobenchmark) and would speed up the first launches after an update.
 
 — Vega

@@ -19,6 +19,9 @@ every band, every show, every taper. It also covers the [Tapers Section](https:/
   tape label and opens the player. A **Recently Played** row puts your last 15 shows there too, each
   card opening that show (in Projectivy, switch it on under Edit channels).
 - **Self-updating**: Home shows an "Update ready" button whenever a newer build is published.
+- **Quick to get around**: screens you've opened before show at once from a copy kept on the TV, then
+  refresh quietly if it's old. Resting on a band, year or show for a moment starts loading it, and
+  Back lands on the row you left.
 
 No account, no backend. The app talks straight to archive.org's public search and metadata APIs.
 
@@ -47,17 +50,23 @@ Build numbers rise across both channels, so once a change is merged to `main` th
 
 Kotlin, Jetpack Compose, Media3, and `androidx.tvprovider` for the home-screen row. Networking is `HttpURLConnection` + `org.json` on purpose: no extra dependencies.
 
+CI ships the `debug` build type, so that type is set up like a release: not debuggable, and shrunk and
+optimized by R8 (`app/proguard-rules.pro`). Names aren't obfuscated, so crash traces stay readable.
+
 ## Where things live
 
 | Path | What |
 | --- | --- |
 | `app/src/main/java/.../data/Archive.kt` | archive.org client and data models |
+| `app/src/main/java/.../data/Cache.kt` | archive.org answers kept on the TV, and how long each counts as fresh |
 | `app/src/main/java/.../data/Favorites.kt` | on-device favorites |
 | `app/src/main/java/.../data/History.kt` | on-device play history |
 | `app/src/main/java/.../playback/` | Media3 service and the UI's handle on it |
 | `app/src/main/java/.../tv/` | home-screen extras: the Recently Played row and each show's tape-label picture |
 | `app/src/main/assets/fonts/` | Caprasimo (SIL Open Font License), the lettering on the tape labels |
 | `app/src/main/java/.../ui/` | screens, navigation, shared components |
+| `app/src/main/java/.../ui/Loads.kt` | every load a screen makes, results kept while the app runs, prefetching |
+| `app/src/main/java/.../ui/Focus.kt` | which card takes focus when a screen opens, and Back landing on the row you left |
 | `brand/` | TaperTV cassette logo: the original (black body) and the yellow-body version the app uses on dark |
 | `docs/tighten-up.md` | shortcuts taken to ship v1, to do properly later |
 

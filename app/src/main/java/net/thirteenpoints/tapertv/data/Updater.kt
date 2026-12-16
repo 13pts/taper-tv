@@ -2,6 +2,7 @@ package net.thirteenpoints.tapertv.data
 
 import android.content.Context
 import android.content.Intent
+import android.os.SystemClock
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,11 +47,20 @@ object Updater {
         PackageInfoCompat.getLongVersionCode(info).toInt()
     }.getOrDefault(0)
 
-    /** Quiet check: any failure just means no update button this time. */
-    suspend fun check(context: Context) {
+    // Home asks every time it opens; GitHub only needs asking every half hour.
+    private const val CHECK_EVERY_MS = 30 * 60_000L
+    @Volatile
+    private var lastChecked = 0L
+
+    /** Quiet check: any failure just means no update button this time. [force] skips the half-hour wait. */
+    suspend fun check(context: Context, force: Boolean = false) {
         if (busy) return
+        val now = SystemClock.elapsedRealtime()
+        if (!force && lastChecked != 0L && now - lastChecked < CHECK_EVERY_MS) return
         val found = withContext(Dispatchers.IO) {
             val stable = release(LATEST, beta = false)
+            // There is always a regular build, so finding none means GitHub didn't answer: ask again next time.
+            if (stable != null) lastChecked = now
             val preview = if (betaEnabled(context)) release(BETA, beta = true) else null
             // Build numbers only ever go up, across both channels, so the higher one is the newer one.
             listOfNotNull(stable, preview).maxByOrNull { it.build }?.takeIf { it.build > currentBuild(context) }

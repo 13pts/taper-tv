@@ -6,6 +6,7 @@ import android.os.Bundle
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import net.thirteenpoints.tapertv.data.Archive
 import net.thirteenpoints.tapertv.data.Favorites
 import net.thirteenpoints.tapertv.data.History
 import net.thirteenpoints.tapertv.data.Recording
@@ -13,8 +14,10 @@ import net.thirteenpoints.tapertv.playback.PlayerConnection
 import net.thirteenpoints.tapertv.ui.App
 import net.thirteenpoints.tapertv.ui.HomeSignal
 import net.thirteenpoints.tapertv.ui.Idle
+import net.thirteenpoints.tapertv.ui.Loads
 import net.thirteenpoints.tapertv.ui.OpenSignal
 import net.thirteenpoints.tapertv.ui.Screen
+import net.thirteenpoints.tapertv.ui.Specs
 
 class MainActivity : ComponentActivity() {
     private lateinit var player: PlayerConnection
@@ -64,6 +67,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        Archive.init(this)
+        // Start on Home's band list now, while the first frame is still being built.
+        Loads.warm(Specs.topArtists())
         Favorites.init(this)
         History.init(this)
         History.publish()

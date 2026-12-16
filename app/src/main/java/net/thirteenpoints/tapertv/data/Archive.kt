@@ -41,9 +41,28 @@ data class Recording(
         }
     val place: String
         get() = listOf(venue, city).filter { it.isNotBlank() }.joinToString(", ")
+
+    /** Where the tape came from, as tapers sort it: a soundboard, a matrix of board and mics, or the room. */
+    val sourceKind: SourceKind
+        get() {
+            val hay = (id + " " + source).lowercase()
+            return when {
+                "matrix" in hay || "mtx" in hay -> SourceKind.Matrix
+                "sbd" in hay || "soundboard" in hay -> SourceKind.Soundboard
+                else -> SourceKind.Audience
+            }
+        }
+
+    val tape: TapeInfo
+        get() = TapeInfo(artist.ifBlank { title }, date, place)
 }
 
+enum class SourceKind(val label: String) { Soundboard("Soundboard"), Matrix("Matrix"), Audience("Audience") }
+
 data class Track(val title: String, val lengthSec: Int, val url: String)
+
+/** What's written on a show's cassette. */
+data class TapeInfo(val artist: String, val date: String, val place: String)
 
 data class RecordingDetail(
     val recording: Recording,

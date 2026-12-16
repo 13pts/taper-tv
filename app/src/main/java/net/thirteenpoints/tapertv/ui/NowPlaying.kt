@@ -4,10 +4,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import net.thirteenpoints.tapertv.data.Recording
 import net.thirteenpoints.tapertv.playback.PlayerConnection
@@ -23,53 +24,53 @@ fun NowPlayingScreen(player: PlayerConnection, nav: Nav) {
     LaunchedEffect(player.trackIndex) {
         if (player.trackIndex >= 0) runCatching { listState.animateScrollToItem(max(0, player.trackIndex - 2)) }
     }
+    val fraction = if (player.durationMs > 0) {
+        (player.positionMs.toFloat() / player.durationMs.toFloat()).coerceIn(0f, 1f)
+    } else 0f
+    val tape = player.tape
+
     Row(Modifier.fillMaxSize()) {
-        Column(Modifier.weight(0.56f).fillMaxHeight().padding(end = 28.dp)) {
-            Label("Now playing", size = 14, color = Palette.Gold, bold = true)
-            Spacer(Modifier.height(6.dp))
-            Label(player.trackTitle.ifBlank { "Nothing queued" }, size = 30, bold = true, maxLines = 2)
-            Spacer(Modifier.height(4.dp))
-            Label(player.showLine, size = 16, color = Palette.Dim, maxLines = 2)
-
-            val fraction = if (player.durationMs > 0) {
-                (player.positionMs.toFloat() / player.durationMs.toFloat()).coerceIn(0f, 1f)
-            } else 0f
-
-            Visualizer(look, fraction, Modifier.fillMaxWidth().weight(1f).padding(vertical = 18.dp))
-
-            LinearProgressIndicator(
-                progress = { fraction },
-                modifier = Modifier.fillMaxWidth().height(6.dp),
-                color = Palette.Gold,
-                trackColor = Palette.Panel,
-            )
-            Spacer(Modifier.height(6.dp))
-            Label(
-                clock(player.positionMs / 1000) + " / " + clock(player.durationMs / 1000) +
-                    if (player.isBuffering) "  ·  buffering…" else "",
-                size = 13, color = Palette.Dim,
-            )
-            player.error?.let {
-                Spacer(Modifier.height(6.dp))
-                Label(it, size = 13, color = Palette.Flame, maxLines = 2)
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Chip("⏮", onClick = { player.previous() })
-                Chip("−30s", onClick = { player.seekBy(-30_000) })
-                Chip(if (player.isPlaying) "⏸ Pause" else "▶ Play", onClick = { player.toggle() }, requestFocus = true)
-                Chip("+30s", onClick = { player.seekBy(30_000) })
-                Chip("⏭", onClick = { player.next() })
-            }
-            Spacer(Modifier.height(10.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Chip("Look: ${look.label}", onClick = {
-                    look = Look.values()[(look.ordinal + 1) % Look.values().size]
-                    Look.save(context, look)
-                })
-                player.recordingId?.let { id ->
-                    Chip("Go to show", onClick = { nav.go(Screen.RecordingPage(stub(id))) })
+        Column(Modifier.weight(0.58f).fillMaxHeight().padding(end = 30.dp)) {
+            Label(player.trackTitle.ifBlank { "Nothing queued" }, size = 30, weight = FontWeight.Bold, maxLines = 2)
+            if (tape != null) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                    Label(tape.artist, size = 20, display = true)
+                    Spacer(Modifier.width(12.dp))
+                    Label(
+                        listOf(Dates.medium(tape.date), tape.place).filter { it.isNotBlank() }.joinToString(", "),
+                        size = 16, color = Palette.Dim,
+                    )
                 }
+            } else {
+                Label(player.showLine, size = 16, color = Palette.Dim)
+            }
+
+            Visualizer(
+                look, fraction,
+                Modifier.fillMaxWidth().weight(1f).padding(vertical = 18.dp),
+                tape = tape, playing = player.isPlaying,
+            )
+
+            ProgressLine(fraction, Modifier.fillMaxWidth())
+            Row(Modifier.fillMaxWidth().padding(top = 6.dp)) {
+                Label(clock(player.positionMs / 1000), size = 15, color = Palette.Dim)
+                Spacer(Modifier.weight(1f))
+                if (player.isBuffering) Label("Buffering…", size = 15, color = Palette.Gold)
+                Spacer(Modifier.weight(1f))
+                Label(clock(player.durationMs / 1000), size = 15, color = Palette.Dim)
+            }
+            player.error?.let { Label(it, size = 15, color = Palette.Flame, maxLines = 2, modifier = Modifier.padding(top = 4.dp)) }
+
+            Spacer(Modifier.height(14.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconKey(Glyph.Previous, { player.previous() }, Modifier.size(56.dp, 44.dp))
+                Chip("−30s", onClick = { player.seekBy(-30_000) })
+                IconKey(
+                    if (player.isPlaying) Glyph.Pause else Glyph.Play, { player.toggle() }, Modifier.size(72.dp, 44.dp),
+                    requestFocus = true,
+                )
+                Chip("+30s", onClick = { player.seekBy(30_000) })
+                IconKey(Glyph.Next, { player.next() }, Modifier.size(56.dp, 44.dp))
             }
             Spacer(Modifier.height(10.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -80,17 +81,30 @@ fun NowPlayingScreen(player: PlayerConnection, nav: Nav) {
                 if (saver != SaverMode.Off) Chip("Start it now", onClick = { Idle.start() })
             }
         }
-        Column(Modifier.weight(0.44f).fillMaxHeight()) {
-            Label("This show · ${player.queue.size} tracks", size = 13, color = Palette.Dim,
-                modifier = Modifier.padding(bottom = 8.dp))
-            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Column(Modifier.weight(0.42f).fillMaxHeight()) {
+            Label(
+                if (player.queue.size == 1) "This show, 1 track" else "This show, ${player.queue.size} tracks",
+                size = 16, bold = true, color = Palette.Dim, modifier = Modifier.padding(bottom = 8.dp),
+            )
+            LazyColumn(state = listState, verticalArrangement = Arrangement.spacedBy(2.dp), modifier = Modifier.weight(1f)) {
                 itemsIndexed(player.queue) { i, title ->
-                    RowItem(
-                        title = "${i + 1}. ${title.ifBlank { "Track ${i + 1}" }}",
-                        selected = i == player.trackIndex,
-                        trailing = if (i == player.trackIndex) "playing" else "",
+                    TrackRow(
+                        number = i + 1,
+                        title = title.ifBlank { "Track ${i + 1}" },
+                        length = "",
+                        playing = i == player.trackIndex,
                         onClick = { player.jumpTo(i) },
                     )
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Chip("Look: ${look.label}", onClick = {
+                    look = Look.values()[(look.ordinal + 1) % Look.values().size]
+                    Look.save(context, look)
+                })
+                player.recordingId?.let { id ->
+                    Chip("Go to show", onClick = { nav.go(Screen.RecordingPage(stub(id))) })
                 }
             }
         }

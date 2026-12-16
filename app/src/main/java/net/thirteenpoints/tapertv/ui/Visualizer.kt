@@ -15,12 +15,16 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import net.thirteenpoints.tapertv.data.TapeInfo
 import net.thirteenpoints.tapertv.playback.Spectrum
+import net.thirteenpoints.tapertv.tv.Art
 import kotlin.math.PI
 import kotlin.math.ceil
 import kotlin.math.cos
@@ -50,11 +54,24 @@ enum class Look(val label: String) {
     }
 }
 
-private val TapeBrown = Color(0xFF3D291D)
-
-/** [progress] is how far through the track we are, 0..1; the Reels look winds tape across with it. */
+/**
+ * [progress] is how far through the track we are, 0..1. The Reels look is the show's own cassette
+ * ([tape]): its reels turn while it plays and tape winds across with [progress].
+ */
 @Composable
-fun Visualizer(look: Look, progress: Float, modifier: Modifier = Modifier) {
+fun Visualizer(
+    look: Look,
+    progress: Float,
+    modifier: Modifier = Modifier,
+    tape: TapeInfo? = null,
+    playing: Boolean = false,
+) {
+    val context = LocalContext.current
+    val painter = remember { Art.screenPainter(context) }
+    val label = remember(tape) {
+        if (tape == null) painter.label("TaperTV", "", "") else painter.label(tape.artist, tape.date, tape.place)
+    }
+    val turning by rememberUpdatedState(playing)
     val levels = remember { FloatArray(Spectrum.BANDS) }
     val peaks = remember { FloatArray(Spectrum.BANDS) }
     val wave = remember { FloatArray(Spectrum.WAVE) }
@@ -85,7 +102,7 @@ fun Visualizer(look: Look, progress: Float, modifier: Modifier = Modifier) {
                 // Needles jump up quickly and fall back slowly, like the real thing.
                 needles[0] += (left - needles[0]) * (if (left > needles[0]) 0.35f else 0.08f)
                 needles[1] += (right - needles[1]) * (if (right > needles[1]) 0.35f else 0.08f)
-                if (fresh) spin[0] = (spin[0] + 90f * dt) % 360f
+                if (fresh || turning) spin[0] = (spin[0] + 100f * dt) % 360f
                 frame = t
             }
         }
@@ -97,7 +114,7 @@ fun Visualizer(look: Look, progress: Float, modifier: Modifier = Modifier) {
             Look.Bars -> bars(levels, peaks, mirrored = false, columns)
             Look.Mirror -> bars(levels, peaks, mirrored = true, columns)
             Look.Scope -> scope(wave)
-            Look.Reels -> reels(spin[0], max(needles[0], needles[1]), progress.coerceIn(0f, 1f))
+            Look.Reels -> reels(painter, label, spin[0], max(needles[0], needles[1]), progress.coerceIn(0f, 1f))
             Look.Meters -> meters(needles)
         }
     }
@@ -196,67 +213,27 @@ private fun DrawScope.scope(wave: FloatArray) {
     drawPath(path, Palette.Gold, style = Stroke(width = 3.dp.toPx(), cap = StrokeCap.Round))
 }
 
-/** The TaperTV cassette: reels turn while music plays and tape winds from left to right. */
-private fun DrawScope.reels(spinDegrees: Float, level: Float, progress: Float) {
-    val w = min(size.width, size.height * 1.6f) * 0.94f
-    val h = w / 1.6f
+/** The show's cassette, big: reels turn while music plays, and a ring around it glows with the level. */
+private fun DrawScope.reels(painter: Art.Painter, label: Art.Label, spinDegrees: Float, level: Float, progress: Float) {
+    val w = min(size.width, size.height * Art.RATIO) * 0.92f
+    val h = w / Art.RATIO
     val ox = (size.width - w) / 2f
     val oy = (size.height - h) / 2f
-    drawRoundRect(Palette.Gold, Offset(ox, oy), Size(w, h), CornerRadius(w * 0.03f, w * 0.03f))
-    // label
-    val lx = ox + w * 0.06f
-    val ly = oy + h * 0.09f
-    val lw = w * 0.88f
-    val lh = h * 0.62f
-    drawRoundRect(Palette.Text, Offset(lx, ly), Size(lw, lh), CornerRadius(w * 0.012f, w * 0.012f))
-    // reel housing
-    val cw = w * 0.56f
-    val ch = h * 0.24f
-    val cx = ox + (w - cw) / 2f
-    val cy = ly + lh * 0.52f - ch / 2f
-    drawRoundRect(Palette.Ink, Offset(cx, cy), Size(cw, ch), CornerRadius(ch / 2f, ch / 2f))
+    val r = w * Art.CORNER
+    val pad = 10.dp.toPx()
     drawRoundRect(
-        Palette.Flame.copy(alpha = (level * 0.9f).coerceIn(0f, 1f)),
-        Offset(cx, cy), Size(cw, ch), CornerRadius(ch / 2f, ch / 2f),
+        Palette.Flame.copy(alpha = (level * 0.85f).coerceIn(0f, 1f)),
+        Offset(ox - pad, oy - pad), Size(w + pad * 2, h + pad * 2), CornerRadius(r + pad, r + pad),
         style = Stroke(width = 4.dp.toPx()),
     )
-    val reelRadius = ch * 0.36f
-    val leftCentre = Offset(cx + ch / 2f, cy + ch / 2f)
-    val rightCentre = Offset(cx + cw - ch / 2f, cy + ch / 2f)
-    // tape window, with the pack moving from the left spool to the right one
-    val winX = leftCentre.x + reelRadius * 1.5f
-    val winW = rightCentre.x - reelRadius * 1.5f - winX
-    val winH = ch * 0.52f
-    val winY = cy + (ch - winH) / 2f
-    drawRect(Palette.Text, Offset(winX, winY), Size(winW, winH))
-    val packMax = winW * 0.46f
-    val leftPack = packMax * (0.15f + 0.85f * (1f - progress))
-    val rightPack = packMax * (0.15f + 0.85f * progress)
-    drawRect(TapeBrown, Offset(winX, winY), Size(leftPack, winH))
-    drawRect(TapeBrown, Offset(winX + winW - rightPack, winY), Size(rightPack, winH))
-    for (centre in listOf(leftCentre, rightCentre)) {
-        drawCircle(Palette.Text, reelRadius, centre)
-        rotate(spinDegrees, centre) {
-            for (k in 0 until 6) {
-                rotate(k * 60f, centre) {
-                    drawRect(
-                        Palette.Ink,
-                        Offset(centre.x - reelRadius * 0.11f, centre.y - reelRadius),
-                        Size(reelRadius * 0.22f, reelRadius * 0.34f),
-                    )
-                }
-            }
-        }
-        drawCircle(Palette.Ink, reelRadius * 0.16f, centre)
+    drawIntoCanvas { canvas ->
+        val c = canvas.nativeCanvas
+        c.save()
+        c.translate(ox, oy)
+        c.scale(w / Art.W, h / Art.H)
+        painter.draw(c, label, spinDegrees, progress)
+        c.restore()
     }
-    // the lip along the bottom edge
-    val lipTop = oy + h * 0.80f
-    val stroke = 2.dp.toPx()
-    drawLine(Palette.Ink, Offset(ox + w * 0.18f, oy + h), Offset(ox + w * 0.22f, lipTop), stroke)
-    drawLine(Palette.Ink, Offset(ox + w * 0.22f, lipTop), Offset(ox + w * 0.78f, lipTop), stroke)
-    drawLine(Palette.Ink, Offset(ox + w * 0.78f, lipTop), Offset(ox + w * 0.82f, oy + h), stroke)
-    drawCircle(Palette.Ink, h * 0.022f, Offset(ox + w * 0.30f, oy + h * 0.91f))
-    drawCircle(Palette.Ink, h * 0.022f, Offset(ox + w * 0.70f, oy + h * 0.91f))
 }
 
 /** A pair of tape-deck VU meters, left and right channel. */
@@ -275,12 +252,12 @@ private fun DrawScope.meters(needles: FloatArray) {
         val scale = Stroke(width = 5.dp.toPx())
         // dial runs from 215 to 325 degrees across the top; the last quarter is the red zone
         drawArc(Palette.Ink, 215f, 82f, false, arcTopLeft, arcBox, style = scale)
-        drawArc(Color(0xFFCA363B), 297f, 28f, false, arcTopLeft, arcBox, style = scale)
+        drawArc(Palette.Red, 297f, 28f, false, arcTopLeft, arcBox, style = scale)
         for (t in 0..10) {
             val a = (215f + 110f * t / 10f) * (PI.toFloat() / 180f)
             val inner = radius * (if (t % 5 == 0) 0.86f else 0.92f)
             drawLine(
-                if (t >= 8) Color(0xFFCA363B) else Palette.Ink,
+                if (t >= 8) Palette.Red else Palette.Ink,
                 Offset(pivot.x + inner * cos(a), pivot.y + inner * sin(a)),
                 Offset(pivot.x + radius * cos(a), pivot.y + radius * sin(a)),
                 strokeWidth = 2.dp.toPx(),

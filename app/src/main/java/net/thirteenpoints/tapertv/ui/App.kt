@@ -1,9 +1,11 @@
 package net.thirteenpoints.tapertv.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ProvideTextStyle
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.*
@@ -11,9 +13,7 @@ import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.snapshots.SnapshotStateList
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.dp
@@ -146,6 +146,7 @@ fun App(player: PlayerConnection) {
     }
     MaterialTheme(colorScheme = colors) {
         Surface(Modifier.fillMaxSize(), color = Palette.Bg) {
+          ProvideTextStyle(BaseText) {
             if (saverOn) {
                 Screensaver(player)
             } else {
@@ -156,7 +157,7 @@ fun App(player: PlayerConnection) {
             Box(Modifier.fillMaxSize().padding(horizontal = 48.dp, vertical = 27.dp)) {
                 // The screen is composed before the rail, so a screen's own first item still
                 // gets focus first. The rail sits to its right, one Right press from any row.
-                Column(Modifier.fillMaxSize().padding(end = RailWidth + 14.dp)) {
+                Column(Modifier.fillMaxSize().padding(end = RailWidth + 16.dp)) {
                     Box(Modifier.weight(1f).fillMaxWidth()) {
                         holder.SaveableStateProvider(depth) {
                             // Each visit to a screen lets one card take focus by itself, then the remote rules.
@@ -167,7 +168,7 @@ fun App(player: PlayerConnection) {
                         }
                     }
                     if (player.hasMedia && current !is Screen.NowPlaying) {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(12.dp))
                         NowPlayingBar(player) { nav.go(Screen.NowPlaying) }
                     }
                 }
@@ -180,16 +181,18 @@ fun App(player: PlayerConnection) {
                 )
             }
             }
+          }
         }
     }
 }
 
-private val RailWidth = 76.dp
+private val RailWidth = 56.dp
 
 /**
- * The strip down the right edge: Search on top, then Home filling the rest. Home is tall on
- * purpose, so pressing Right from anywhere in a list lands on it. On the Home screen itself only
- * Search shows. There is no Back button: the remote has its own Back key.
+ * The strip down the right edge, like the side of a deck: Search on top, then Home filling the rest.
+ * Home is tall on purpose, so pressing Right from anywhere in a list lands on it. Both are outlines
+ * until the remote lands on them. On the Home screen itself only Search shows. There is no Back
+ * button: the remote has its own Back key.
  */
 @Composable
 private fun SideRail(
@@ -201,31 +204,20 @@ private fun SideRail(
 ) {
     Column(modifier.width(RailWidth).fillMaxHeight(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showSearch) {
-            FocusCard(onSearch, Modifier.fillMaxWidth().height(64.dp)) { focused ->
-                val color = if (focused) Palette.Ink else Palette.Text
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Canvas(Modifier.size(24.dp)) {
-                        val w = 2.5.dp.toPx()
-                        val r = size.minDimension * 0.32f
-                        val c = Offset(size.width * 0.42f, size.height * 0.42f)
-                        drawCircle(color, r, c, style = Stroke(w))
-                        drawLine(color, Offset(c.x + r * 0.75f, c.y + r * 0.75f),
-                            Offset(size.width * 0.95f, size.height * 0.95f), w, StrokeCap.Round)
-                    }
-                }
-            }
+            IconKey(Glyph.Search, onSearch, Modifier.fillMaxWidth().height(52.dp), face = Face.Ghost)
         }
         if (showNav) {
-            RailButton("Home", goHome, Modifier.weight(1f))
-        }
-    }
-}
-
-@Composable
-private fun RailButton(label: String, onClick: () -> Unit, modifier: Modifier) {
-    FocusCard(onClick, modifier.fillMaxWidth()) { focused ->
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Label(label, size = 13, bold = true, color = if (focused) Palette.Ink else Palette.Dim)
+            FocusCard(goHome, Modifier.weight(1f).fillMaxWidth(), face = Face.Ghost, padding = PaddingValues(0.dp)) { focused ->
+                Column(
+                    Modifier.fillMaxSize(),
+                    verticalArrangement = Arrangement.Center,
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    GlyphIcon(Glyph.Home, if (focused) Palette.Ink else Palette.Tan, 22.dp)
+                    Spacer(Modifier.height(6.dp))
+                    Label("Home", size = 14, bold = true, color = if (focused) Palette.Ink else Palette.Dim)
+                }
+            }
         }
     }
 }
@@ -251,29 +243,56 @@ private fun ScreenHost(screen: Screen, nav: Nav, player: PlayerConnection) {
     }
 }
 
+/**
+ * The mini deck along the bottom while a show plays: its cassette (reels turning), the track, how far
+ * in, and keys for pause and next. Selecting the middle opens Now Playing.
+ */
 @Composable
 private fun NowPlayingBar(player: PlayerConnection, open: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        FocusCard(open, Modifier.weight(1f)) { focused ->
-            Row(verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+        FocusCard(open, Modifier.weight(1f).fillMaxHeight(), padding = PaddingValues(start = 8.dp, end = 18.dp)) { focused ->
+            Row(Modifier.fillMaxSize(), verticalAlignment = Alignment.CenterVertically) {
+                player.tape?.let { Cassette(it, Modifier.width(70.dp), playing = player.isPlaying) }
+                Spacer(Modifier.width(14.dp))
                 Column(Modifier.weight(1f)) {
-                    Label(
-                        player.trackTitle.ifBlank { "Now playing" },
-                        size = 15, bold = true,
-                        color = if (focused) Palette.Ink else Palette.Gold,
-                    )
-                    Label(player.showLine, size = 12, color = if (focused) Palette.Ink else Palette.Dim)
+                    Label(player.trackTitle.ifBlank { "Now playing" }, size = 17, bold = true,
+                        color = if (focused) Palette.Ink else Palette.Text)
+                    Label(deckLine(player), size = 14, color = if (focused) Palette.Ink else Palette.Dim)
                 }
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(16.dp))
+                ProgressLine(
+                    if (player.durationMs > 0) player.positionMs.toFloat() / player.durationMs else 0f,
+                    Modifier.width(170.dp),
+                    onFocus = focused,
+                )
+                Spacer(Modifier.width(16.dp))
                 Label(
                     clock(player.positionMs / 1000) + " / " + clock(player.durationMs / 1000),
-                    size = 12, color = if (focused) Palette.Ink else Palette.Dim,
+                    size = 15, color = if (focused) Palette.Ink else Palette.Dim,
                 )
             }
         }
         Spacer(Modifier.width(10.dp))
-        Chip(if (player.isPlaying) "Pause" else "Play", onClick = { player.toggle() })
+        IconKey(if (player.isPlaying) Glyph.Pause else Glyph.Play, { player.toggle() }, Modifier.size(52.dp, 46.dp))
         Spacer(Modifier.width(10.dp))
-        Chip("Next", onClick = { player.next() })
+        IconKey(Glyph.Next, { player.next() }, Modifier.size(52.dp, 46.dp))
+    }
+}
+
+/** "Grateful Dead, May 8, 1977": who and when, for the mini deck. */
+private fun deckLine(player: PlayerConnection): String {
+    val tape = player.tape ?: return player.showLine
+    return listOf(tape.artist, Dates.medium(tape.date)).filter { it.isNotBlank() }.joinToString(", ")
+        .ifBlank { player.showLine }
+}
+
+/** A thin progress line: gold for what's played. */
+@Composable
+fun ProgressLine(fraction: Float, modifier: Modifier = Modifier, onFocus: Boolean = false) {
+    Box(modifier.height(4.dp).clip(RoundedCornerShape(2.dp)).background(if (onFocus) Palette.Ink.copy(alpha = 0.25f) else Palette.Track)) {
+        Box(
+            Modifier.fillMaxHeight().fillMaxWidth(fraction.coerceIn(0f, 1f))
+                .background(if (onFocus) Palette.Ink else Palette.Gold)
+        )
     }
 }

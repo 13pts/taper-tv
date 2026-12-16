@@ -13,7 +13,12 @@ every band, every show, every taper. It also covers the [Tapers Section](https:/
   newest first or by band. Every recording links to "More from <taper>".
 - **Search** by band, venue, city or date.
 - **On This Day** and **Favorites** (bands, tapers, shows), stored on the TV.
-- **Recently Played**: the last 100 shows you pressed play on, newest first, stored on the TV.
+- **Recently Played**: the last 100 shows you pressed play on, newest first, stored on the TV. Home
+  shows the latest 15 as a shelf of cassettes.
+- **The tape-shelf look**: every show is its own cassette, the logo's cassette at its true shape with
+  the band on the label. Lists of shows are stacks of tape spines, the stripe colored by the best tape
+  of the night (gold soundboard, orange matrix, tan audience). Keys press down like a tape deck's,
+  and whatever the remote is on turns the shell's yellow.
 - **Background playback**: the show keeps playing when the screen idles.
 - **On the TV's home screen**: while a show plays, the launcher's Now Playing card shows the show's
   tape label and opens the player. A **Recently Played** row puts your last 15 shows there too, each
@@ -39,7 +44,7 @@ Every build is signed with the same key, so new builds install over old ones.
 ## Beta channel
 
 Pushing to the `beta` branch publishes a separate rolling prerelease, tagged `beta`. It never becomes "latest".
-TVs only see it when **Beta builds** is switched on at the bottom of Home; previews then arrive through the normal Update button.
+TVs only see it when **Beta builds** is switched on in Settings (the gear on Home); previews then arrive through the normal Update button.
 Build numbers rise across both channels, so once a change is merged to `main` the regular build supersedes the preview.
 
 ## Build
@@ -63,8 +68,12 @@ optimized by R8 (`app/proguard-rules.pro`). Names aren't obfuscated, so crash tr
 | `app/src/main/java/.../data/History.kt` | on-device play history |
 | `app/src/main/java/.../playback/` | Media3 service and the UI's handle on it |
 | `app/src/main/java/.../tv/` | home-screen extras: the Recently Played row and each show's tape-label picture |
-| `app/src/main/assets/fonts/` | Caprasimo (SIL Open Font License), the lettering on the tape labels |
+| `app/src/main/res/font/` | Caprasimo (band names and titles) and Barlow Semi Condensed (everything else) |
+| `app/src/main/assets/fonts/` | the two fonts' licenses (SIL Open Font License) |
 | `app/src/main/java/.../ui/` | screens, navigation, shared components |
+| `app/src/main/java/.../ui/Theme.kt` | the tape-shelf colors, the two fonts, and how dates are written |
+| `app/src/main/java/.../ui/Tape.kt` | a show's cassette on screen, and the cassette tiles on the Home shelf |
+| `app/src/main/java/.../ui/Glyphs.kt` | the handful of icons, drawn in code |
 | `app/src/main/java/.../ui/Loads.kt` | every load a screen makes, results kept while the app runs, prefetching |
 | `app/src/main/java/.../ui/Focus.kt` | which card takes focus when a screen opens, and Back landing on the row you left |
 | `brand/` | TaperTV cassette logo: the original (black body) and the yellow-body version the app uses on dark |

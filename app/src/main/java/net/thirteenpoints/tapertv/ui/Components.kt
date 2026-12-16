@@ -51,9 +51,6 @@ sealed interface Load<out T> {
     data class Ok<T>(val value: T) : Load<T>
 }
 
-/** The loaded value, or null while it's loading, failed, or not asked for. */
-val <T> Load<T>?.okValue: T? get() = (this as? Load.Ok<T>)?.value
-
 @Composable
 fun <T> LoadBox(load: Load<T>, content: @Composable (T) -> Unit) {
     when (load) {

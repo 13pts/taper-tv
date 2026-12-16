@@ -1,10 +1,6 @@
 package net.thirteenpoints.tapertv.ui
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -14,8 +10,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
@@ -34,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import net.thirteenpoints.tapertv.data.TapeInfo
 import net.thirteenpoints.tapertv.tv.Art
 
+private const val REEL_DEGREES_PER_MS = 0.1f
+
 /**
  * A show's cassette, at the logo's true proportions. While [playing], the reels turn; [progress]
  * (0..1) winds tape from the left pack to the right one.
@@ -44,14 +45,24 @@ fun Cassette(tape: TapeInfo, modifier: Modifier = Modifier, playing: Boolean = f
     val painter = remember { Art.screenPainter(context) }
     val label = remember(tape) { painter.label(tape.artist, tape.date, tape.place) }
     // Read only while drawing, so turning reels redraw the picture without recomposing anything.
-    val spin = if (playing) {
-        rememberInfiniteTransition(label = "reels").animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(3600, easing = LinearEasing)),
-            label = "spin",
-        )
-    } else null
+    // About 30 turns of the picture a second is plenty for a reel, and leaves the remote more room
+    // than redrawing on every frame would. Paused, the reels stop where they are.
+    val spin = remember { mutableFloatStateOf(0f) }
+    if (playing) {
+        LaunchedEffect(Unit) {
+            var last = -1L
+            while (true) {
+                withFrameMillis { now ->
+                    if (last < 0) last = now
+                    val dt = now - last
+                    if (dt >= 33) {
+                        spin.floatValue = (spin.floatValue + REEL_DEGREES_PER_MS * dt) % 360f
+                        last = now
+                    }
+                }
+            }
+        }
+    }
     Spacer(
         modifier
             .aspectRatio(Art.RATIO)
@@ -60,7 +71,7 @@ fun Cassette(tape: TapeInfo, modifier: Modifier = Modifier, playing: Boolean = f
                     val c = canvas.nativeCanvas
                     c.save()
                     c.scale(size.width / Art.W, size.height / Art.H)
-                    painter.draw(c, label, spin?.value ?: 0f, progress)
+                    painter.draw(c, label, spin.floatValue, progress)
                     c.restore()
                 }
             }

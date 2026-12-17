@@ -80,8 +80,7 @@ fun LiveCamBackdrop(
         var misses = 0
         while (true) {
             val got = LiveCams.latest(cam, screen.widthPixels, screen.heightPixels)
-            val down = got == null || (touring && System.currentTimeMillis() - got.takenAt > STALE_MS)
-            if (!down && got != null) {
+            if (got != null && !(touring && System.currentTimeMillis() - got.takenAt > STALE_MS)) {
                 shot = got
                 misses = 0
                 tourMisses = 0

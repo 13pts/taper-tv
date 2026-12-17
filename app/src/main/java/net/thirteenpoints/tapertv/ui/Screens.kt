@@ -31,6 +31,7 @@ import net.thirteenpoints.tapertv.data.Archive
 import net.thirteenpoints.tapertv.data.Artist
 import net.thirteenpoints.tapertv.data.Favorites
 import net.thirteenpoints.tapertv.data.History
+import net.thirteenpoints.tapertv.data.LiveCams
 import net.thirteenpoints.tapertv.data.Recording
 import net.thirteenpoints.tapertv.data.Show
 import net.thirteenpoints.tapertv.data.SourceKind
@@ -430,7 +431,7 @@ fun DateYearScreen(year: Int, nav: Nav) {
 
 /** The switches that used to sit at the bottom of Home. */
 @Composable
-fun SettingsScreen() {
+fun SettingsScreen(nav: Nav) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var tileStatus by remember { mutableStateOf("") }
@@ -459,6 +460,13 @@ fun SettingsScreen() {
                     saver = SaverMode.values()[(saver.ordinal + 1) % SaverMode.values().size]
                     SaverMode.save(context, saver)
                 },
+            )
+            RowItem(
+                "Live cams",
+                subtitle = "Which park or sky the Live cam screensaver shows.",
+                trailing = LiveCams.choiceName(),
+                chevron = Glyph.ChevronRight,
+                onClick = { nav.go(Screen.Cams) },
             )
             RowItem(
                 "Save launcher tile to Pictures",

@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import net.thirteenpoints.tapertv.data.Archive
 import net.thirteenpoints.tapertv.data.Favorites
 import net.thirteenpoints.tapertv.data.History
+import net.thirteenpoints.tapertv.data.LiveCams
 import net.thirteenpoints.tapertv.data.Recording
 import net.thirteenpoints.tapertv.playback.PlayerConnection
 import net.thirteenpoints.tapertv.ui.App
@@ -72,6 +73,7 @@ class MainActivity : ComponentActivity() {
         Loads.warm(Specs.topArtists())
         Favorites.init(this)
         History.init(this)
+        LiveCams.init(this)
         History.publish()
         player = PlayerConnection(applicationContext)
         // A fresh start from a home-screen card; a restore after the system closed the app keeps its own screens.

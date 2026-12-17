@@ -20,6 +20,13 @@ every band, every show, every taper. It also covers the [Tapers Section](https:/
   of the night (gold soundboard, orange matrix, tan audience). Keys press down like a tape deck's,
   and whatever the remote is on turns the shell's yellow.
 - **Background playback**: the show keeps playing when the screen idles.
+- **Screensaver** after two idle minutes of music: silent nature video or vintage film from
+  archive.org, a **live cam**, or the visualizer. The live cams are public webcams run by US agencies,
+  so their pictures are public domain. They include Crater Lake, Mount Rainier, Lake Crescent, Glacier,
+  Yellowstone, the Grand Canyon, the Smokies and Kīlauea's summit (NPS and USGS), plus the Pacific
+  Northwest and the whole Earth from NOAA's GOES satellites and the Sun from NASA's Solar Dynamics
+  Observatory. Their pictures update every minute to every 15. **Tour** moves to a new place every
+  10 minutes, skipping places where the sun is down. Pick one under Settings → Live cams.
 - **On the TV's home screen**: while a show plays, the launcher's Now Playing card shows the show's
   tape label and opens the player. A **Recently Played** row puts your last 15 shows there too, each
   card opening that show (in Projectivy, switch it on under Edit channels).

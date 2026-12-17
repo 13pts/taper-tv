@@ -57,6 +57,7 @@ object Idle {
 enum class SaverMode(val label: String, val videoSet: VideoSet?) {
     Nature("Nature video", VideoSet.Nature),
     Vintage("Vintage film", VideoSet.Vintage),
+    LiveCam("Live cam", null),
     Looks("Visualizer", null),
     Off("Off", null);
 
@@ -73,8 +74,9 @@ enum class SaverMode(val label: String, val videoSet: VideoSet?) {
 }
 
 /**
- * Full-screen screensaver: silent footage from archive.org behind the music, or the visualizer
- * if that's the chosen mode or the footage won't load. The caption moves so nothing burns in.
+ * Full-screen screensaver: silent footage from archive.org or a live cam behind the music, or the
+ * visualizer if that's the chosen mode or the pictures won't load. The caption moves so nothing
+ * burns in.
  */
 @Composable
 fun Screensaver(player: PlayerConnection) {
@@ -82,6 +84,9 @@ fun Screensaver(player: PlayerConnection) {
     val mode = remember { SaverMode.load(context) }
     val look = remember { Look.load(context) }
     var videoFailed by remember { mutableStateOf(false) }
+    var camFailed by remember { mutableStateOf(false) }
+    var camNow by remember { mutableStateOf<CamNow?>(null) }
+    val showCam = mode == SaverMode.LiveCam && !camFailed
     var drift by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -93,6 +98,8 @@ fun Screensaver(player: PlayerConnection) {
         val set = mode.videoSet
         if (set != null && !videoFailed) {
             VideoLoop(set, onFailed = { videoFailed = true })
+        } else if (showCam) {
+            LiveCamBackdrop(Modifier.fillMaxSize(), onShowing = { camNow = it }, onFailed = { camFailed = true })
         } else {
             val dx = listOf(0, 18, -14, 10, -20)[drift % 5]
             val dy = listOf(0, -10, 12, -6, 8)[drift % 5]
@@ -124,6 +131,14 @@ fun Screensaver(player: PlayerConnection) {
                 if (line.isNotBlank()) Label(line, size = 14, color = Palette.Dim)
             } else if (player.showLine.isNotBlank()) {
                 Label(player.showLine, size = 14, color = Palette.Dim)
+            }
+            val now = camNow
+            if (showCam && now != null) {
+                // Recomputed each time the caption moves, so "min ago" stays honest.
+                Label(
+                    "${now.cam.name}, ${now.cam.credit} live cam, ${ago(now.takenAt)}",
+                    size = 13, color = Palette.Tan, modifier = Modifier.padding(top = 6.dp),
+                )
             }
         }
     }

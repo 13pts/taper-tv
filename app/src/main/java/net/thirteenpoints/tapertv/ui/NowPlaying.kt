@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import net.thirteenpoints.tapertv.data.LiveCams
 import net.thirteenpoints.tapertv.data.Recording
 import net.thirteenpoints.tapertv.playback.PlayerConnection
 import kotlin.math.max
@@ -79,6 +80,7 @@ fun NowPlayingScreen(player: PlayerConnection, nav: Nav) {
                     SaverMode.save(context, saver)
                 })
                 if (saver != SaverMode.Off) Chip("Start it now", onClick = { Idle.start() })
+                if (saver == SaverMode.LiveCam) Chip("Cam: ${LiveCams.choiceName()}", onClick = { nav.go(Screen.Cams) })
             }
         }
         Column(Modifier.weight(0.42f).fillMaxHeight()) {

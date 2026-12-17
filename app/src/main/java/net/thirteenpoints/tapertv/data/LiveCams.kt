@@ -21,9 +21,12 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * A public webcam: one picture at a fixed address that its owner replaces every [everyMin] minutes.
- * Every cam here is run by a US agency (the Park Service, USGS, NOAA, NASA), so its pictures are
- * public domain; [credit] names the agency anyway.
+ * A public webcam. Every cam here is run by a US agency (the Park Service, USGS, NOAA, NASA), so
+ * what it shows is public domain; [credit] names the agency anyway.
+ *
+ * Most are one picture at [url] that the agency replaces every [everyMin] minutes. A cam with a
+ * [youtube] id is live video instead: [url] is the agency's short link to its current stream, and
+ * [youtube] the last stream id we knew, for when the link doesn't answer.
  *
  * [lat]/[lon] place a cam on the ground, so the tour can skip places where the sun is down. Cams
  * without them look the same day or night (pictures from space). [fit] shows the whole picture
@@ -40,8 +43,11 @@ data class LiveCam(
     val lat: Double? = null,
     val lon: Double? = null,
     val fit: Boolean = false,
+    val youtube: String? = null,
 ) {
-    enum class Group(val label: String) { Parks("National parks"), Space("From space") }
+    val isVideo: Boolean get() = youtube != null
+
+    enum class Group(val label: String) { Video("Live video"), Parks("National parks"), Space("From space") }
 }
 
 /** A cam's picture, and when the cam took it (from the server's Last-Modified, else when it arrived). */
@@ -57,10 +63,27 @@ object LiveCams {
     private const val UA = "TaperTV/0.1 (Android TV; https://github.com/13pts/taper-tv)"
     private const val MAX_BYTES = 12 * 1024 * 1024
 
+    private val video = LiveCam.Group.Video
     private val parks = LiveCam.Group.Parks
     private val space = LiveCam.Group.Space
 
+    private const val HALEMAUMAU = "Halemaʻumaʻu crater, Hawaiʻi Volcanoes National Park"
+
     val all = listOf(
+        // USGS's three livestream cameras on the rim of Kīlauea's summit crater. The ids are the
+        // streams USGS was running in Dec 2026; the short links follow any restart.
+        LiveCam(
+            "havo-v1", "Kīlauea from the west rim", HALEMAUMAU, "USGS",
+            "https://url.usgs.gov/v1cam", 0, video, 19.41, -155.29, youtube = "HggWKlZv9yk",
+        ),
+        LiveCam(
+            "havo-v2", "Kīlauea from the east rim", HALEMAUMAU, "USGS",
+            "https://url.usgs.gov/v2cam", 0, video, 19.41, -155.27, youtube = "fiyttmA7YkA",
+        ),
+        LiveCam(
+            "havo-v3", "Kīlauea from the south rim", HALEMAUMAU, "USGS",
+            "https://url.usgs.gov/v3cam", 0, video, 19.40, -155.28, youtube = "gXKuUyKt8mc",
+        ),
         LiveCam(
             "crla-rim", "Crater Lake", "Crater Lake National Park, Oregon", "NPS",
             "https://www.nps.gov/webcams-crla/camerasinnott.jpg", 1, parks, 42.91, -122.14,
@@ -100,10 +123,6 @@ object LiveCams {
         LiveCam(
             "grsm-kuwohi", "Kuwohi", "Great Smoky Mountains National Park, Tennessee", "NPS",
             "https://www.nps.gov/featurecontent/ard/webcams/images/grcdlarge.jpg", 15, parks, 35.56, -83.50,
-        ),
-        LiveCam(
-            "havo-kilauea", "Kīlauea's summit crater", "Hawaiʻi Volcanoes National Park, Hawaii", "USGS",
-            "https://volcanoes.usgs.gov/observatories/hvo/cams/KWcam/images/M.jpg", 1, parks, 19.41, -155.29,
         ),
         LiveCam(
             "goes-pnw", "The Pacific Northwest from space", "GOES West weather satellite", "NOAA",
@@ -183,6 +202,51 @@ object LiveCams {
             if (cam.id !in skip && lit(cam, now)) return cam
         }
         return all.firstOrNull { it.id !in skip && it.group == space } ?: all.last()
+    }
+
+    // ---- Live video --------------------------------------------------------------------
+
+    private val videoIdPattern = Regex("""(?:[?&]v=|youtu\.be/|/live/|/embed/)([A-Za-z0-9_-]{11})""")
+    private val videoIds = HashMap<String, Pair<String, Long>>()
+
+    /**
+     * The YouTube id of [cam]'s live stream right now. The agency's short link is followed one
+     * redirect at a time until an address names the stream; no YouTube page is ever fetched. When
+     * the link doesn't lead to one, the last id we knew stands in.
+     */
+    suspend fun videoId(cam: LiveCam): String? {
+        val known = cam.youtube ?: return null
+        val now = System.currentTimeMillis()
+        synchronized(videoIds) {
+            videoIds[cam.id]?.let { (id, at) -> if (now - at < 3 * 60 * 60_000L) return id }
+        }
+        val found = withContext(Dispatchers.IO) { runCatching { followToVideo(cam.url) }.getOrNull() }
+        if (found != null) synchronized(videoIds) { videoIds[cam.id] = found to now }
+        return found ?: known
+    }
+
+    private fun followToVideo(start: String): String? {
+        var link = start
+        repeat(6) {
+            videoIdPattern.find(link)?.let { return it.groupValues[1] }
+            val url = URL(link)
+            // At YouTube's door with no stream named: stop rather than read its page.
+            if (url.host.endsWith("youtube.com") || url.host == "youtu.be") return null
+            val conn = url.openConnection() as HttpURLConnection
+            try {
+                conn.instanceFollowRedirects = false
+                conn.connectTimeout = 8_000
+                conn.readTimeout = 8_000
+                conn.setRequestProperty("User-Agent", UA)
+                val code = conn.responseCode
+                val next = conn.getHeaderField("Location")
+                if (code !in 300..399 || next.isNullOrBlank()) return null
+                link = URL(url, next).toString()
+            } finally {
+                conn.disconnect()
+            }
+        }
+        return null
     }
 
     // ---- Pictures ----------------------------------------------------------------------

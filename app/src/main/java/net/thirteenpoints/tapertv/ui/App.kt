@@ -32,6 +32,7 @@ sealed interface Screen {
     data object Favorites : Screen
     data object History : Screen
     data object Settings : Screen
+    data object Cams : Screen
     data class DateYear(val year: Int) : Screen
     data object NowPlaying : Screen
     data class ArtistYears(val artist: Artist) : Screen
@@ -232,7 +233,8 @@ private fun ScreenHost(screen: Screen, nav: Nav, player: PlayerConnection) {
         Screen.OnThisDay -> OnThisDayScreen(nav)
         Screen.Favorites -> FavoritesScreen(nav)
         Screen.History -> HistoryScreen(nav)
-        Screen.Settings -> SettingsScreen()
+        Screen.Settings -> SettingsScreen(nav)
+        Screen.Cams -> LiveCamsScreen(player)
         is Screen.DateYear -> DateYearScreen(screen.year, nav)
         Screen.NowPlaying -> NowPlayingScreen(player, nav)
         is Screen.ArtistYears -> ArtistYearsScreen(screen.artist, nav)

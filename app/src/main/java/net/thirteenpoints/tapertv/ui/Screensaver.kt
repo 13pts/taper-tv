@@ -57,6 +57,7 @@ object Idle {
 enum class SaverMode(val label: String, val videoSet: VideoSet?) {
     Nature("Nature video", VideoSet.Nature),
     Vintage("Vintage film", VideoSet.Vintage),
+    LiveCam("Live cam", null),
     Looks("Visualizer", null),
     Off("Off", null);
 
@@ -73,8 +74,9 @@ enum class SaverMode(val label: String, val videoSet: VideoSet?) {
 }
 
 /**
- * Full-screen screensaver: silent footage from archive.org behind the music, or the visualizer
- * if that's the chosen mode or the footage won't load. The caption moves so nothing burns in.
+ * Full-screen screensaver: silent footage from archive.org or a live cam behind the music, or the
+ * visualizer if that's the chosen mode or the pictures won't load. The caption moves so nothing
+ * burns in.
  */
 @Composable
 fun Screensaver(player: PlayerConnection) {
@@ -82,6 +84,9 @@ fun Screensaver(player: PlayerConnection) {
     val mode = remember { SaverMode.load(context) }
     val look = remember { Look.load(context) }
     var videoFailed by remember { mutableStateOf(false) }
+    var camFailed by remember { mutableStateOf(false) }
+    var camNow by remember { mutableStateOf<CamNow?>(null) }
+    val showCam = mode == SaverMode.LiveCam && !camFailed
     var drift by remember { mutableIntStateOf(0) }
     LaunchedEffect(Unit) {
         while (true) {
@@ -93,6 +98,8 @@ fun Screensaver(player: PlayerConnection) {
         val set = mode.videoSet
         if (set != null && !videoFailed) {
             VideoLoop(set, onFailed = { videoFailed = true })
+        } else if (showCam) {
+            LiveCamBackdrop(Modifier.fillMaxSize(), onShowing = { camNow = it }, onFailed = { camFailed = true })
         } else {
             val dx = listOf(0, 18, -14, 10, -20)[drift % 5]
             val dy = listOf(0, -10, 12, -6, 8)[drift % 5]
@@ -105,26 +112,40 @@ fun Screensaver(player: PlayerConnection) {
                 tape = player.tape, playing = player.isPlaying,
             )
         }
-        val corner = when (drift % 4) {
-            0 -> Alignment.BottomStart
-            1 -> Alignment.TopEnd
-            2 -> Alignment.BottomEnd
-            else -> Alignment.TopStart
+        // Live video plays in YouTube's player, which nothing may be drawn over: no caption then.
+        if (!(showCam && camNow?.video == true)) Caption(player, drift, if (showCam) camNow else null)
+    }
+}
+
+/** Track, band and show, in a corner that moves every 25 seconds; with [cam], where the picture's from. */
+@Composable
+private fun BoxScope.Caption(player: PlayerConnection, drift: Int, cam: CamNow?) {
+    val corner = when (drift % 4) {
+        0 -> Alignment.BottomStart
+        1 -> Alignment.TopEnd
+        2 -> Alignment.BottomEnd
+        else -> Alignment.TopStart
+    }
+    Column(
+        Modifier.align(corner).padding(48.dp)
+            .background(Palette.Pressed.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    ) {
+        Label(player.trackTitle.ifBlank { "TaperTV" }, size = 19, bold = true)
+        val tape = player.tape
+        if (tape != null && tape.artist.isNotBlank()) {
+            Label(tape.artist, size = 16, display = true, color = Palette.Gold)
+            val line = listOf(Dates.medium(tape.date), tape.place).filter { it.isNotBlank() }.joinToString(", ")
+            if (line.isNotBlank()) Label(line, size = 14, color = Palette.Dim)
+        } else if (player.showLine.isNotBlank()) {
+            Label(player.showLine, size = 14, color = Palette.Dim)
         }
-        Column(
-            Modifier.align(corner).padding(48.dp)
-                .background(Palette.Pressed.copy(alpha = 0.78f), RoundedCornerShape(8.dp))
-                .padding(horizontal = 16.dp, vertical = 10.dp)
-        ) {
-            Label(player.trackTitle.ifBlank { "TaperTV" }, size = 19, bold = true)
-            val tape = player.tape
-            if (tape != null && tape.artist.isNotBlank()) {
-                Label(tape.artist, size = 16, display = true, color = Palette.Gold)
-                val line = listOf(Dates.medium(tape.date), tape.place).filter { it.isNotBlank() }.joinToString(", ")
-                if (line.isNotBlank()) Label(line, size = 14, color = Palette.Dim)
-            } else if (player.showLine.isNotBlank()) {
-                Label(player.showLine, size = 14, color = Palette.Dim)
-            }
+        if (cam != null) {
+            // Recomputed each time the caption moves, so "min ago" stays honest.
+            Label(
+                "${cam.cam.name}, ${cam.cam.credit} live cam, ${ago(cam.takenAt)}",
+                size = 13, color = Palette.Tan, modifier = Modifier.padding(top = 6.dp),
+            )
         }
     }
 }

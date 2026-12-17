@@ -10,3 +10,8 @@
 -dontwarn com.google.j2objc.annotations.**
 -dontwarn javax.annotation.**
 -dontwarn org.checkerframework.**
+
+# The live cam player's page calls back into the app by these method names.
+-keepclassmembers class * {
+    @android.webkit.JavascriptInterface <methods>;
+}
